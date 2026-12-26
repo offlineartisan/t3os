@@ -88,6 +88,30 @@ All benchmarks pinned to CPU 0 (`taskset -c 0`), 20 interleaved rounds alternati
   - PR #153 (`1:58`, 1920x1080 H.264 + 3x AAC + `mov_text`): `https://github.com/offlineartisan/rattlecage/releases/download/pr-films-2026-12-26/pr-t3os-space-env-scan.mp4`
   - PR #154 (`1:44`, 1920x1080 H.264 + 3x AAC + `mov_text`): `https://github.com/offlineartisan/rattlecage/releases/download/pr-films-2026-12-26/pr-t3os-playwright-check.mp4`
 - **Upstream PRs opened on `pingdotgg/t3os` (fork staging drafts `#1`–`#3` closed):**
-  - `https://github.com/pingdotgg/t3os/pull/152` (`fix/doctor-git-tmp-packs-scan`, `02c611a`)
-  - `https://github.com/pingdotgg/t3os/pull/153` (`fix/space-on-display-scan`, `8a0e845`)
-  - `https://github.com/pingdotgg/t3os/pull/154` (`fix/playwright-chromium-failure`, `5cf3ac7`, fixes `#79`)
+  - `https://github.com/pingdotgg/t3os/pull/152` (`fix/doctor-git-tmp-packs-scan`, `02c611a`) — **MERGED**
+  - `https://github.com/pingdotgg/t3os/pull/153` (`fix/space-on-display-scan`, `8a0e845`) — OPEN (waiting on `#172`)
+  - `https://github.com/pingdotgg/t3os/pull/154` (`fix/playwright-chromium-failure`, `5cf3ac7`, fixes `#79`) — **MERGED**
+
+## 5. Wave 2 (Base `07aedfb`, 2026-12-26)
+
+### Rattle Proof Extension (`bd1bccc` on `rattle-opt`)
+- Added `t3os_opt::pack_scan_depth4_opt` (`#![total]`, `0` axioms): proved exact `(sum_cnt, sum_sz)` equivalence against `t3os_base::pack_scan_base` over arbitrary directory forests **including nested `.git` repositories** at depths `0..5`, with `readdirs == sum_readdir_opt <= sum_vis` (zero depth-4 `readdir` calls).
+- Exported `t3os_rattle_pack_scan_depth4_opt` in `libt3os_rattle.so` (`0` `ud2` traps across all 5 exported symbols).
+- Direct Python `ctypes` FFI parity: `10,693` `env_contains` cases + `2,000` `pack_scan` forests + `2,000` `pack_scan_depth4` nested forests (`0` mismatches).
+- Planted-bug check on Rattle proof: changing `depth[i] == 4` to `depth[i] == 5` rejected by `bazel build //opt:t3os_opt`.
+- `dup_scan.py --min 2 --extra .`: `0` duplicates against `$RATTLE_DSP`.
+
+### PR 4 — `fix/doctor-git-tmp-packs-scandir` (`8a45fbb`, `bin/t3os-doctor`, `tests/test_doctor.py`)
+- Preserves the two-pass deferred working-tree scan from `07aedfb`, replacing `os.walk` + `Path.relative_to` + `Path.glob` with direct `os.scandir` and a single `os.path.isdir(os.path.join(dirpath, ".git"))` at `depth >= 4`.
+- **Planted-bug verification (4/4 caught RED):** drop depth-4 fast path, follow symlinked child dirs, narrow max depth to 3, disable deferred working-tree pass.
+- **Pinned CPU-0 benchmarks (`taskset -c 0`, interleaved vs `07aedfb`):**
+  - Real `~/code` `limits_git_tmp_packs` (10 rounds): `1,905.35 ms` (IQR `396.25 ms`) → **`660.39 ms`** (IQR `81.41 ms`) — **`2.89×` faster**; peak heap `3,790.7 KiB` → **`1,950.0 KiB`** (`1.94×` lower).
+  - Synthetic 250 depth-4 leaf dirs × 150 files (12 rounds): `16.30 ms` (IQR `0.81 ms`) → **`0.82 ms`** (IQR `0.10 ms`) — **`19.87×` faster**.
+  - Full CLI `bin/t3os-doctor --json` (6 rounds): `2,659.72 ms` (IQR `345.76 ms`) → **`1,405.90 ms`** (IQR `46.50 ms`) — **`1.89×` faster**.
+- **Tests:** 223/223 Python 3.14 `OK`, 37/37 (2 skipped) Python 3.9 `OK`, `private-check: ok`.
+
+### PR 5 — `fix/github-signing-key-pipefail` (`2516c93`, `stick/github.sh`, `tests/test_setup.py`)
+- Fixes `set -euo pipefail` SIGPIPE race (ShellCheck 0.12.0 SC2337) when checking existing signing keys in `stick/github.sh`.
+- **Test-first RED on `07aedfb`:** `GitHubSetupTests.test_existing_signing_key_is_not_readded_under_pipefail` failed RED (`1 != 0`) before the fix and passed GREEN after.
+- **Tests:** 2/2 `GitHubSetupTests` on Python 3.14 and Python 3.9 `OK`, ShellCheck 0.12.0 on `stick/github.sh` `0` warnings, `private-check: ok`.
+- **Combined series validation (`07aedfb` + PR 4 + PR 5):** 226/226 tests `OK`, `private-check: ok`, 0 conflicts.
