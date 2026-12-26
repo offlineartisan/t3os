@@ -45,8 +45,41 @@
 
 ## 3. Native Backports, Red Tests, Planted Bugs & Pinned Benchmarks (`stage: backport`)
 
-(Populated in Steps 3–5.)
+All benchmarks pinned to CPU 0 (`taskset -c 0`), 20 interleaved rounds alternating baseline (`808d723`) and optimized branch (6 interleaved rounds for full CLI).
+
+### PR 1 — `fix/doctor-git-tmp-packs-scan` (`02c611a`, `bin/t3os-doctor`, `tests/test_doctor.py`)
+- **Test-first RED on `808d723`:** `test_repo_working_tree_is_not_walked_and_does_not_starve_sibling_repos` (`'ok' != 'WARN'`) and `test_deadline_stops_scanning_later_code_roots` (`'WARN' != 'ok'`) both failed RED before the fix.
+- **Planted-bug verification (4/4 caught RED):** disable repo pruning (`if False:`), narrow max depth (`>= 3`), disable deadline checks, corrupt `tmp_pack_` prefix.
+- **Pinned CPU-0 benchmarks:**
+  - Real `~/code` (530 repos / 65,996 dirs vs 954 dirs visited): `1,373.76 ms` (IQR 15.09 ms) → **`8.58 ms`** (IQR 1.28 ms) — **`160.2×` faster** (`result=('ok', '')` identical).
+  - Synthetic 40 repos × 125 subdirs (5,000 subdirs + 2 GB sparse `tmp_pack_*`): `86.80 ms` (IQR 0.35 ms) → **`0.35 ms`** (IQR 0.00 ms) — **`250.4×` faster**.
+  - Full CLI `bin/t3os-doctor --json` (6 interleaved rounds): `1,850.93 ms` (IQR 18.28 ms) → **`500.35 ms`** (IQR 18.41 ms) — **`3.70×` faster wall time** (73% reduction).
+- **Tests:** 181/181 Python 3.14 `OK`, 24 passed / 1 skipped (`tomllib`) Python 3.9 `OK`, `private-check: ok`.
+
+### PR 2 — `fix/space-on-display-scan` (`8a0e845`, `stick/root/usr/local/bin/t3os-space`, `tests/test_desktop.py`)
+- **Planted-bug verification (5/5 caught RED):** drop left NUL boundary, drop right NUL boundary, drop `.0` screen match, drop session mark tracking, drop nested agent exclusion.
+- **Pinned CPU-0 benchmarks & `tracemalloc` peak heap:**
+  - Live `/proc` (188 user procs, 1.45 MiB environ, avg 8,104 B/proc):
+    - No key (`taken()` / `create()`): `12.11 ms` (IQR 0.10 ms) → **`6.05 ms`** (IQR 2.03 ms) — **`2.00×` faster**; peak heap `3,988.7 KiB` → **`191.0 KiB`** (`20.9×` lower).
+    - With key (`sweep()`): `12.14 ms` (IQR 2.91 ms) → **`7.01 ms`** (IQR 2.37 ms) — **`1.73×` faster**; peak heap `3,989.0 KiB` → **`191.3 KiB`** (`20.9×` lower).
+  - Synthetic 1,000-proc real-file `/proc` mirror (8,540 B environ each):
+    - No key: `42.65 ms` (IQR 2.09 ms) → **`16.06 ms`** (IQR 0.16 ms) — **`2.66×` faster** (30-iter `sweep()` CPU `1,280 ms` → `482 ms`); peak heap `21,175.9 KiB` → **`207.2 KiB`** (**`102.2×` lower**).
+    - With key: `39.74 ms` (IQR 3.08 ms) → **`20.36 ms`** (IQR 2.01 ms) — **`1.95×` faster** (30-iter `sweep()` CPU `1,192 ms` → `611 ms`); peak heap `21,176.0 KiB` → **`207.4 KiB`** (**`102.1×` lower**).
+- **Tests:** 179/179 Python 3.14 `OK`, `private-check: ok`.
+
+### PR 3 — `fix/playwright-chromium-failure` (`5cf3ac7`, `stick/install-linux-user.sh`, `tests/test_installer.py`)
+- **Issue `#79` reproducer:**
+  - Unmodified `808d723`: `mode=install` ran `npx` once, printed `All common tools present.`, exited `0`, final status `ready`.
+  - Fixed `5cf3ac7`: `mode=install` prints `MISS playwright-chromium`, exits `1`, triggers `t3os: retrying user tools in 10 s`, runs `npx` a second time, logs `t3os: user tools failed`, final status `dev tools incomplete`. `mode=none` still prints `All common tools present.` and `ready`.
+- **Test-first RED on `808d723`:** `DevToolsTests.test_a_failed_playwright_chromium_download_fails_verification` failed RED (`0 != 1`) before the fix and passed GREEN after.
+- **Planted-bug verification (1/1 caught RED):** resetting `playwright_chromium_ok=0` -> `=1` broke `DevToolsTests`.
+- **Tests:** 178/178 Python 3.14 `OK`, 2/2 Python 3.9 `DevToolsTests` `OK`, ShellCheck 0.12.0 on `stick/install-linux-user.sh` `0` warnings, `private-check: ok`.
 
 ## 4. Series Validation, Fork Staging, Videos & Upstream PRs
 
-(Populated in Steps 6–8.)
+- **Merged 3-PR series check (`series-check` off `upstream/main` `808d723`):**
+  - 0 conflicts across all 3 branches (`6 files changed, 238 insertions(+), 26 deletions(-)`).
+  - Full Python 3.14 suite: **184/184 `OK`** (19.93 s).
+  - Python 3.9 compatible suite (`test_doctor`, `test_installer.DevToolsTests`): **26 passed / 1 skipped (`tomllib`) `OK`**.
+  - `tests/private-check.sh`: `private-check: ok`.
+  - ShellCheck 0.12.0 on `stick/install-linux-user.sh`: `0` warnings.
