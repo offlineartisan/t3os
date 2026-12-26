@@ -354,6 +354,7 @@ class GitTmpPacksTests(unittest.TestCase):
             home = Path(tmp)
             (home / "code/parent/.git/objects/pack").mkdir(parents=True)
             self._add_pack(home / "code/parent/child", "tmp_pack_nested", 55 * 10**9)
+            (home / "code/parent/link").symlink_to("child")  # the same repo, not a second one
             status, detail = doctor.limits_git_tmp_packs(self._box(home))
         self.assertEqual(status, doctor.FAIL)
         self.assertIn("1 leftover git tmp_pack files", detail)
