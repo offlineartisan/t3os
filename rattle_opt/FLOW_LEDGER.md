@@ -83,3 +83,11 @@ All benchmarks pinned to CPU 0 (`taskset -c 0`), 20 interleaved rounds alternati
   - Python 3.9 compatible suite (`test_doctor`, `test_installer.DevToolsTests`): **26 passed / 1 skipped (`tomllib`) `OK`**.
   - `tests/private-check.sh`: `private-check: ok`.
   - ShellCheck 0.12.0 on `stick/install-linux-user.sh`: `0` warnings.
+- **Walkthrough videos (`~/Videos/rattlecage/pr-t3os-*/`, uploaded to `offlineartisan/rattlecage` release `pr-films-2026-12-26`, all HTTP `200` logged out):**
+  - PR #152 (`2:04`, 1920x1080 H.264 + 3x AAC + `mov_text`): `https://github.com/offlineartisan/rattlecage/releases/download/pr-films-2026-12-26/pr-t3os-doctor-pack-scan.mp4`
+  - PR #153 (`1:58`, 1920x1080 H.264 + 3x AAC + `mov_text`): `https://github.com/offlineartisan/rattlecage/releases/download/pr-films-2026-12-26/pr-t3os-space-env-scan.mp4`
+  - PR #154 (`1:44`, 1920x1080 H.264 + 3x AAC + `mov_text`): `https://github.com/offlineartisan/rattlecage/releases/download/pr-films-2026-12-26/pr-t3os-playwright-check.mp4`
+- **Upstream PRs opened on `pingdotgg/t3os` (fork staging drafts `#1`–`#3` closed):**
+  - `https://github.com/pingdotgg/t3os/pull/152` (`fix/doctor-git-tmp-packs-scan`, `02c611a`)
+  - `https://github.com/pingdotgg/t3os/pull/153` (`fix/space-on-display-scan`, `8a0e845`)
+  - `https://github.com/pingdotgg/t3os/pull/154` (`fix/playwright-chromium-failure`, `5cf3ac7`, fixes `#79`)
