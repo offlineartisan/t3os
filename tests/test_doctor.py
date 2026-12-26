@@ -274,8 +274,9 @@ class GitTmpPacksTests(unittest.TestCase):
             self._add_pack(home / "code/a/b/c/d/d5", "tmp_pack_d5", 2 * 10**9)
             self._add_pack(home / "code/.hidden/repo", "tmp_pack_hid", 2 * 10**9)
             self._add_pack(home / "code/node_modules/pkg", "tmp_pack_nm", 2 * 10**9)
-            # Duplicate root via symlink (models case-insensitive ~/code and ~/Code on APFS).
-            (home / "Code").symlink_to(home / "code")
+            # On case-sensitive filesystems, symlink Code -> code to model APFS ~/code == ~/Code.
+            if not (home / "Code").exists():
+                (home / "Code").symlink_to(home / "code")
             status, detail = doctor.limits_git_tmp_packs(self._box(home))
         self.assertEqual((status, detail), (doctor.OK, "3 leftover packs"))
 
