@@ -164,20 +164,6 @@ def stat(pid: int) -> tuple[int, str]:
     return int(fields[1]), fields[19]
 
 
-def _has_env(raw: bytes, entry: bytes) -> bool:
-    """Whether NUL-delimited /proc/<pid>/environ bytes contain `entry` as an exact entry."""
-    n = len(entry)
-    m = len(raw)
-    pos = 0
-    while True:
-        idx = raw.find(entry, pos)
-        if idx < 0:
-            return False
-        if (idx == 0 or raw[idx - 1] == 0) and (idx + n == m or raw[idx + n] == 0):
-            return True
-        pos = idx + 1
-
-
 def on_display(n: int, key: str = "", kept: bool = False) -> dict[int, str]:
     """This user's processes outside space n's slice that were started with
     DISPLAY set to its display: pid -> start time. Agents start apps from
@@ -190,35 +176,20 @@ def on_display(n: int, key: str = "", kept: bool = False) -> dict[int, str]:
 
     An agent that the session's agent started has this DISPLAY too, but its own
     screen. So it and all it started are left out, except with `kept`."""
-    want_base = f"DISPLAY={display(n)}".encode()
-    want_screen = want_base + b".0"
-    key_bytes = key.encode()
-    mark = (b"CLAUDE_CODE_SESSION_ID=" + key_bytes, b"CODEX_THREAD_ID=" + key_bytes) if key else ()
-    self_pid, uid = os.getpid(), os.getuid()
-    owned: set[int] = set()
-    matched_want: set[int] = set()
-    matched_mark: set[int] = set()
-    with os.scandir("/proc") as proc:
-        for entry in proc:
-            if not entry.name.isdigit():
-                continue
-            pid = int(entry.name)
-            if pid == self_pid:
-                continue
-            try:
-                if entry.stat(follow_symlinks=False).st_uid != uid:
-                    continue
-                with open(f"{entry.path}/environ", "rb") as f:
-                    raw = f.read()
-            except OSError:  # gone, or not readable
-                continue
-            owned.add(pid)
-            if want_base in raw and (_has_env(raw, want_base) or _has_env(raw, want_screen)):
-                matched_want.add(pid)
-            if mark and key_bytes in raw and any(_has_env(raw, m) for m in mark):
-                matched_mark.add(pid)
+    want = (f"\0DISPLAY={display(n)}\0".encode(), f"\0DISPLAY={display(n)}.0\0".encode())
+    mark = (f"\0CLAUDE_CODE_SESSION_ID={key}\0".encode(), f"\0CODEX_THREAD_ID={key}\0".encode()) if key else ()
+    envs: dict[int, bytes] = {}
+    for pid in map(int, filter(str.isdigit, os.listdir("/proc"))):
+        try:
+            if pid != os.getpid() and os.stat(f"/proc/{pid}").st_uid == os.getuid():
+                with open(f"/proc/{pid}/environ", "rb") as f:
+                    envs[pid] = b"\0" + f.read() + b"\0"
+        except OSError:  # gone, or not readable
+            continue
     found = {}
-    for pid in matched_want:
+    for pid, env in envs.items():
+        if not any(item in env for item in want):
+            continue
         try:
             # The space's own X server, window manager, and `launch` apps stop with its slice.
             with open(f"/proc/{pid}/cgroup") as f:
@@ -226,15 +197,15 @@ def on_display(n: int, key: str = "", kept: bool = False) -> dict[int, str]:
                     continue
             agent = pid
             try:
-                while agent in owned and name(agent) not in AGENTS:
+                while agent in envs and name(agent) not in AGENTS:
                     agent = stat(agent)[0]
             except OSError:  # a parent ended just now, so pid has no agent above it any more
                 agent = 0
             # `timeout` passes the signal on, maybe to an agent, and it ends with its command anyway.
-            if not kept and (name(pid) in (TMUX, "timeout") or agent in matched_want):
+            if not kept and (name(pid) in (TMUX, "timeout") or any(item in envs.get(agent, b"") for item in want)):
                 continue
             parent, found[pid] = stat(pid)
-            while mark and parent in matched_mark and name(parent) not in AGENTS | {TMUX}:
+            while mark and any(item in envs.get(parent, b"") for item in mark) and name(parent) not in AGENTS | {TMUX}:
                 grand, started = stat(parent)
                 if name(parent) != "timeout":
                     found[parent] = started

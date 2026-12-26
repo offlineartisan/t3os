@@ -519,27 +519,6 @@ class SweepTests(unittest.TestCase):
             self.assertEqual(found, {"app > app", "tmux: server > app", f"{long} > {long}"})
             self.assertEqual(set(space.on_display(n, kept=True)), set(pids))
 
-    def test_has_env_matches_exact_nul_delimited_entries(self):
-        space = load_space()
-        needle = b"DISPLAY=:101"
-        cases = (
-            (b"", False),
-            (b"\0", False),
-            (b"DISPLAY=:101", True),
-            (b"\0DISPLAY=:101", True),
-            (b"DISPLAY=:101\0", True),
-            (b"A=1\0DISPLAY=:101\0B=2\0", True),
-            (b"FOO_DISPLAY=:101\0", False),
-            (b"DISPLAY=:1010\0", False),
-            (b"DISPLAY=:101.0\0", False),
-            (b"FOO_DISPLAY=:101\0DISPLAY=:1010\0DISPLAY=:101\0", True),
-            (b"DISPLAY=:1010\0A=1\0DISPLAY=:101", True),
-        )
-        for raw, expected in cases:
-            with self.subTest(raw=raw):
-                self.assertEqual(space._has_env(raw, needle), expected)
-                self.assertEqual(space._has_env(raw, needle), needle in raw.split(b"\0"))
-
     def test_finds_session_parent_loops_and_screen_suffixes_without_partial_matches(self):
         space = load_space()
         n = 2000 + os.getpid()
