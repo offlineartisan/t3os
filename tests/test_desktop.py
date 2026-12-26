@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import xml.etree.ElementTree as ET
 from contextlib import redirect_stderr, redirect_stdout
@@ -63,10 +64,72 @@ class DesktopTests(unittest.TestCase):
             text = (fonts / f"OFL-{font.stem.split('-')[0]}.txt").read_text()
             self.assertIn("SIL OPEN FONT LICENSE", text)
 
+    def test_a_new_picture_replaces_the_old_one_also_when_its_file_is_older(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, tools = Path(tmp, "home"), Path(tmp, "bin")
+            (home / ".config/t3os").mkdir(parents=True)
+            tools.mkdir()
+            for name in ("xrdb", "feh", "tint2"):
+                (tools / name).write_text("#!/bin/sh\n")
+            # Stands in for ImageMagick: the copy is the picture, and a log counts the runs.
+            (tools / "magick").write_text('#!/bin/sh\nfor last; do :; done\ncp "$1" "${last#png:}"\necho run >>"$HOME/runs"\n'
+                                           'if [ -e "$HOME/next" ]; then mv "$HOME/next" "$1"; fi\n')
+            for tool in tools.iterdir():
+                tool.chmod(0o755)
+            picture, copy = home / ".config/t3os/wallpaper.png", home / ".cache/t3os/wallpaper.png"
+
+            def panel():
+                env = {"HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}"}
+                subprocess.run(["sh", str(ROOT / "usr/local/lib/t3os/panel"), "agent"], env=env, check=True)
+                return copy.read_text(), len((home / "runs").read_text().split())
+
+            picture.write_text("first")
+            self.assertEqual(panel(), ("first", 1))
+            self.assertEqual(panel(), ("first", 1))  # the copy is kept
+            picture.write_text("second")
+            os.utime(picture, (1_000_000_000, 1_000_000_000))  # as `mv` and `cp -p` leave an old file
+            self.assertEqual(panel(), ("second", 2))
+            self.assertEqual(panel(), ("second", 2))
+            (home / "next").write_text("third")  # the picture changes while magick works
+            picture.write_text("second again")
+            os.utime(home / "next", (1_000_000_100, 1_000_000_100))
+            self.assertEqual(panel(), ("second again", 3))
+            self.assertEqual(panel(), ("third", 4))
+            self.assertEqual((panel(), sorted(os.listdir(copy.parent))), (("third", 4), ["wallpaper.png"]))
+
+    @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
+    def test_hold_closes_the_connection_on_enter_eof_and_interrupt(self):
+        space = load_space()
+        for end, code in (("", None), (EOFError(), "t3os-space hold: standard input closed"),
+                          (KeyboardInterrupt(), 130)):
+            with self.subTest(end=end), mock.patch.object(sys, "argv", ["t3os-space", "hold"]), \
+                    mock.patch.object(space, "connect") as connect, \
+                    mock.patch.object(space, "request", return_value={"n": 1}), \
+                    mock.patch("builtins.input", side_effect=[end]), redirect_stdout(io.StringIO()):
+                if code is None:
+                    space.main()
+                else:
+                    with self.assertRaises(SystemExit) as stopped:
+                        space.main()
+                    self.assertEqual(stopped.exception.code, code)
+                connect.return_value.__exit__.assert_called_once()
+
+    @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
+    def test_hold_stops_when_the_daemon_cannot_create_a_space(self):
+        space = load_space()
+        with mock.patch.object(sys, "argv", ["t3os-space", "hold"]), \
+                mock.patch.object(space, "connect") as connect, \
+                mock.patch.object(space, "request", return_value={"error": "all 40 spaces are in use"}), \
+                mock.patch("builtins.input") as wait, self.assertRaises(SystemExit) as stopped:
+            space.main()
+        self.assertEqual(stopped.exception.code, "all 40 spaces are in use")
+        wait.assert_not_called()
+        connect.return_value.__exit__.assert_called_once()
+
     @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
     def test_the_menu_lists_the_screens_and_works_without_the_daemon(self):
         space = load_space()
-        for live, first in (({"1": "Claude · a&b"}, "1  Claude · a&b"), (OSError(), "None right now")):
+        for live, first in (({"1": "Claude · a&b_c"}, "1  Claude · a&b__c"), (OSError(), "None right now")):
             with self.subTest(first=first), io.StringIO() as out, redirect_stdout(out), \
                     mock.patch.object(sys, "argv", ["t3os-space", "menu"]), \
                     mock.patch.object(space, "live", side_effect=[live]):
@@ -84,6 +147,68 @@ class DesktopTests(unittest.TestCase):
         for args in (["--window-size=860,770", "x"], ["--headless=new", "x"], ["--kiosk"], ["--start-fullscreen"]):
             self.assertEqual(run(*args), " ".join(args))
         self.assertEqual(run("x", display=None), "x")
+
+    def test_only_provisioning_enables_screen_services(self):
+        sbin = ROOT / "usr/local/sbin"
+        setup = (sbin / "t3os-desktop-setup").read_text().replace("/etc/", "./etc/") \
+            .replace("/usr/local/lib/t3os/packages.sh", "./packages.sh")
+        firstboot = (sbin / "t3os-firstboot").read_text()
+        desktop = firstboot.split("\ndesktop() {", 1)[1].split("}", 1)[0]
+        mocks = r"""
+apt-get() { :; }
+usermod() { :; }
+glib-compile-schemas() { :; }
+google-chrome-stable() { :; }
+systemctl() {
+    echo "$*"
+    return "$status"
+}
+"""
+        units = [f"t3os-{name}.service" for name in ("display", "wm", "panel", "spaced")]
+
+        def run(root, command, status=0):
+            return subprocess.run(["bash", "-ec", 'one_apt() { "$@"; }\n' + command], cwd=root,
+                                  capture_output=True, text=True, env={
+                                      "PATH": "/usr/bin:/bin", "T3OS_USER": "tester", "status": str(status)})
+
+        # None is first boot. Existing installations need no new marker, even with all units off.
+        for off in (None, [], *([unit] for unit in units), units, units[2:]):
+            with self.subTest(off=off), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                for folder in ("etc/xdg/openbox", "etc/xdg/t3os", "etc/t3os"):
+                    (root / folder).mkdir(parents=True)
+                (root / "etc/xdg/openbox/rc.xml").touch()
+                (root / "etc/t3os/settings").touch()
+                (root / "etc/t3os/AGENTS.md").write_text("notes")
+                shutil.copy(ROOT / "usr/local/lib/t3os/packages.sh", root)
+                (root / "setup").write_text(mocks + setup)
+                user = root / "etc/systemd/user"
+                wants = user / "default.target.wants"
+                wants.mkdir(parents=True)
+                for unit in units:
+                    shutil.copy(ROOT / "etc/systemd/user" / unit, user)
+
+                if off is None:
+                    provision = desktop.replace("/usr/local/sbin/t3os-desktop-setup", "bash ./setup")
+                    result = run(root, provision)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.split(), ["--global", "enable", *units])
+                    self.assertEqual(run(root, provision, status=42).returncode, 42)
+                    continue
+
+                enabled = set(units) - set(off)
+                for unit in enabled:
+                    (wants / unit).symlink_to(user / unit)
+                if off == units[2:]:
+                    (user / units[-1]).unlink()
+                    (user / units[-1]).symlink_to("/dev/null")
+                result = run(root, "bash ./setup")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual({link.name for link in wants.iterdir()}, enabled)
+                if off == units[2:]:
+                    self.assertEqual(os.readlink(user / units[-1]), "/dev/null")
+                self.assertIn("notes", (root / "etc/codex/managed_config.toml").read_text())
 
     def test_setup_does_not_take_our_chrome_wrapper_for_chrome(self):
         setup = (ROOT / "usr/local/sbin/t3os-desktop-setup").read_text()
@@ -116,6 +241,14 @@ class DesktopTests(unittest.TestCase):
         # The console font of the box has these two and no half blocks.
         self.assertEqual({c for c in issue if ord(c) > 126}, {"█", "■"})
 
+    def test_links_from_programs_open_in_our_chrome(self):
+        apps = ROOT / "usr/local/share/applications"
+        ours, menu = ((apps / f"{name}.desktop").read_text() for name in ("com.google.Chrome", "t3os-chrome"))
+        command = re.compile(r"^Exec=google-chrome .*--no-first-run.*", re.M)
+        self.assertEqual(command.findall(ours), command.findall(menu))
+        self.assertEqual(len(command.findall(ours)), 1)
+        self.assertNotIn("MimeType", ours)  # it would put Chrome before the other browsers
+
 
 @unittest.skipIf(sys.version_info < (3, 10), "t3os-space runs only on the box, which has Python 3.14")
 class SpaceDaemonTests(unittest.TestCase):
@@ -126,6 +259,7 @@ class SpaceDaemonTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
+        self.space.x_socket = lambda n: f"{tmp.name}/X{100 + n}"
         self.by_key = self.home / "by-key"
         mocks = mock.patch.multiple(space, DIR=tmp.name, SOCK=f"{tmp.name}/ctl.sock", BY_KEY=str(self.by_key),
                                     HOME=tmp.name, sweep=mock.DEFAULT, in_space=mock.DEFAULT, subprocess=mock.DEFAULT,
@@ -134,6 +268,11 @@ class SpaceDaemonTests(unittest.TestCase):
         self.mocks["on_display"].return_value = {}
         self.mocks["subprocess"].run.return_value.stdout = ""
         self.addCleanup(mocks.stop)
+
+    def only(self, numbers: int) -> None:
+        """Leaves this many screen numbers. The real screens of the PC that runs the test do not count."""
+        self.space.MAX = numbers
+        self.space.listens = lambda n: False
 
     def test_a_folder_in_tmp_from_another_account_is_refused(self):
         self.space.own_dir()
@@ -151,6 +290,10 @@ class SpaceDaemonTests(unittest.TestCase):
             with self.assertRaisesRegex(OSError, "busy"):
                 spaces.create("Claude", "session")
         self.assertEqual(spaces.live, {})
+
+    def test_a_viewer_cannot_resize_the_screen_of_an_agent(self):
+        self.space.Spaces().create("Claude")
+        self.assertIn("-AcceptSetDesktopSize=0", self.mocks["in_space"].call_args_list[0][0])
 
     def test_chrome_uses_the_open_url_profile_only_while_the_screen_is_live(self):
         script = (ROOT / "usr/local/bin/google-chrome").read_text() \
@@ -180,14 +323,28 @@ class SpaceDaemonTests(unittest.TestCase):
             spaces.destroy(a)
         self.assertEqual(run(first), default)  # xvfb-run can use the number now
 
+    def test_the_number_of_a_closed_screen_is_given_out_last(self):
+        self.only(3)
+        spaces = self.space.Spaces()
+        a, b = spaces.create("a"), spaces.create("b")
+        spaces.destroy(b)
+        spaces.destroy(a)
+        self.assertNotIn(spaces.create("c"), (a, b))  # unused first
+        self.assertEqual(spaces.create("d"), b)  # then the one free longest
+        self.assertEqual(spaces.create("e"), a)
+        with self.assertRaisesRegex(RuntimeError, "all 3 spaces"):
+            spaces.create("f")
+
     def test_a_new_screen_never_gets_the_files_of_an_old_one(self):
+        self.only(1)  # so the next screen must get the old number
         spaces = self.space.Spaces()
         n = spaces.create("Claude")
         folder = self.home / f".cache/t3os/spaces/{n}"
         (folder / "chrome").mkdir()
         with mock.patch.object(self.space.shutil, "rmtree"):  # as when a file cannot be deleted
             spaces.destroy(n)
-            self.assertNotEqual(spaces.create("Codex"), n)
+            with self.assertRaises(RuntimeError):
+                spaces.create("Codex")
         self.assertEqual(spaces.create("Codex"), n)
         self.assertEqual(list(folder.iterdir()), [])
 
@@ -202,7 +359,60 @@ class SpaceDaemonTests(unittest.TestCase):
     def test_closing_the_newest_screen_does_not_leave_its_number_to_the_session(self):
         spaces = self.space.Spaces()
         spaces.create("Claude", "session")
-        spaces.destroy(spaces.create("Claude", "session"))  # the next agent gets this number
+        spaces.destroy(spaces.create("Claude", "session"))
+        self.assertEqual(list(self.by_key.iterdir()), [])
+
+    def test_an_app_goes_on_after_the_command_that_started_it_ends(self):
+        in_space, run = load_space().in_space, self.mocks["subprocess"].run
+        in_space.__globals__["subprocess"] = self.mocks["subprocess"]
+        in_space(1, "bash", "-lc", "code .", unit="t3os-space-1-app.service")
+        in_space(1, "openbox")
+        app, own = (call.args[0] for call in run.call_args_list)
+        self.assertIn("--property=ExitType=cgroup", app[:app.index("--")])
+        self.assertNotIn("--property=ExitType=cgroup", own)
+
+    def test_a_screen_waits_for_its_session_and_for_no_other(self):
+        space, spaces, killed, shell = self.space, self.space.SPACES, set(), self.by_key / "login"
+        space.x_runs = lambda n: n not in killed
+        server = space.Server(space.SOCK, space.Session)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+        self.addCleanup(server.shutdown)
+
+        def start(key=""):
+            conn = space.connect()
+            self.addCleanup(conn.close)
+            return space.request(conn, {"op": "create", "key": key})["n"], conn
+
+        def end(conn, live, waiting):
+            conn.close()
+            deadline = time.monotonic() + 10
+            while (set(spaces.live), set(spaces.waiting)) != (live, waiting):
+                self.assertLess(time.monotonic(), deadline, (spaces.live, spaces.waiting))
+                time.sleep(0.01)
+
+        (login, first), (_, second) = start("login"), start()
+        end(second, {login}, set())  # no session can ask for this one
+        twin, second = start("login")  # two agents with one session
+        end(first, {login, twin}, {login})
+        self.assertEqual(shell.read_text(), f":{100 + twin}\n")
+        self.assertEqual((self.by_key / f"login.{login}").read_text(), f":{100 + login}\n")  # for daemon() after a crash
+        other, third = start("other")
+        again, first = start("login")
+        self.assertEqual((again, len({login, twin, other})), (login, 3))
+        self.assertEqual(shell.read_text(), f":{100 + login}\n")
+        end(first, {login, twin, other}, {login})
+        # The end of the wait stops what has this DISPLAY, so new shell commands do not get it.
+        self.assertFalse(shell.exists())
+        killed.add(login)
+        new, first = start("login")
+        self.assertNotIn(new, (login, twin, other))
+        space.KEEP_MAX = 1
+        end(second, {new, twin, other}, {twin})  # the dead one closed too
+        end(third, {new, other}, {other})  # the oldest goes first
+        end(first, {new}, {new})
+        space.KEEP = 0
+        end(start("login")[1], set(), set())
         self.assertEqual(list(self.by_key.iterdir()), [])
 
     def test_a_number_that_something_else_uses_is_not_given_out(self):
@@ -211,6 +421,16 @@ class SpaceDaemonTests(unittest.TestCase):
             ports = {1: program.getsockname()[1]}
             with mock.patch.object(self.space, "port", lambda n: ports.get(n, 0)):  # 0: any free port
                 self.assertEqual(self.space.Spaces().create("Claude"), 3)
+
+    @unittest.skipUnless(sys.platform == "linux", "abstract Unix sockets need Linux")
+    def test_an_x_server_can_use_a_number_without_a_socket_file(self):
+        self.only(2)
+        spaces = self.space.Spaces()
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind("\0" + self.space.x_socket(1))
+            server.listen()
+            self.assertEqual(spaces.create("first"), 2)
+        self.assertEqual(spaces.create("second"), 1)
 
     def test_the_tailnet_gets_the_open_screens_and_no_others(self):
         shared = {"5911": {"TCPForward": "localhost:5911"},  # from a daemon that crashed
@@ -248,13 +468,14 @@ class SpaceDaemonTests(unittest.TestCase):
         self.by_key.mkdir()
         (self.by_key / "cut").touch()  # the power went before the text was on the disk
         (self.by_key / "session").write_text(":103\n")
+        (self.by_key / "waiting.4").write_text(":104\n")
         chrome = self.home / ".cache/t3os/spaces/3/chrome"
         chrome.mkdir(parents=True)
         with mock.patch.object(self.space, "Server") as server, mock.patch.object(self.space.os, "chmod"):
             self.space.daemon()
         server.return_value.__enter__.return_value.serve_forever.assert_called_once()
         # Not :101 to :140, because tests that run under xvfb-run use those too.
-        self.mocks["sweep"].assert_called_once_with(3, "session")
+        self.assertCountEqual(self.mocks["sweep"].call_args_list, [mock.call(3, "session"), mock.call(4, "waiting")])
         self.assertEqual(list(self.by_key.iterdir()), [])
         self.assertFalse(chrome.exists())
 

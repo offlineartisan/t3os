@@ -8,10 +8,22 @@ set -eu
 udevadm settle -t 20 || true
 wifi=$(ls /sys/class/net | grep '^wl' | head -n 1 || true)
 [ -n "$wifi" ] || exit 0
+# Some laptops start with Wi-Fi soft-blocked (rfkill), and then it never connects. At every
+# boot, so before the check for changes below.
+for radio in /sys/class/rfkill/*; do
+  [ "$(cat "$radio/type" 2>/dev/null)" != wlan ] || echo 0 >"$radio/soft" || true
+done
 new=$(printf 'network:\n  version: 2\n  wifis:\n    %s:\n      dhcp4: true\n      optional: true\n' "$wifi"
   cat /etc/t3os/wifi.yaml)
 file=/etc/netplan/61-t3os-wifi.yaml
 [ "$(cat "$file" 2>/dev/null)" = "$new" ] && exit 0
 umask 077
-printf '%s\n' "$new" >"$file"
+# A typo in wifi.yaml must not replace settings that work, so check the new file by itself first.
+tmp=$(mktemp -d "${file%/*}/.wifi.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/etc/netplan"
+candidate="$tmp/etc/netplan/${file##*/}"
+printf '%s\n' "$new" >"$candidate"
+netplan generate --root-dir "$tmp"
+mv "$candidate" "$file"
 netplan apply

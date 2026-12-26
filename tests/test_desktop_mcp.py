@@ -55,11 +55,11 @@ class DesktopMcpTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run") as run:
             run.return_value = subprocess.CompletedProcess([], 0)
             self.assertEqual(server.screen_info(), "Shared screen DISPLAY=:99.")
-            run.assert_called_once_with(["xdpyinfo", "-display", ":99"], capture_output=True, timeout=2)
+            run.assert_called_once_with(["xdpyinfo", "-display", ":99"], capture_output=True, timeout=30)
             run.return_value = subprocess.CompletedProcess([], 1)
             with self.assertRaisesRegex(RuntimeError, "Cannot connect to shared screen :99"):
                 server.screen_info()
-            run.side_effect = subprocess.TimeoutExpired("xdpyinfo", 2)
+            run.side_effect = subprocess.TimeoutExpired("xdpyinfo", 30)
             with self.assertRaisesRegex(RuntimeError, "Shared screen :99 did not answer X11"):
                 server.screen_info()
 
@@ -87,6 +87,22 @@ class DesktopMcpTests(unittest.TestCase):
             status.assert_called_with(["tailscale", "serve", "status", "--json"],
                                       stderr=subprocess.DEVNULL, timeout=2)
 
+    def test_click_answers_after_x_shows_the_button_as_released(self):
+        server = load_server()
+        with mock.patch.object(server, "run", side_effect=[b"", subprocess.TimeoutExpired("X", 15)]) as run:
+            with self.assertRaisesRegex(RuntimeError, "did not arrive"):
+                server.click(20, 30, "right")
+        self.assertEqual(run.call_args_list, [
+            mock.call("xdotool", "mousemove", "20", "30", "click", "--repeat", "1", "3"),
+            mock.call(sys.executable, "-IS", str(SERVER.with_name("wait_button.py")), "3", timeout=15)])
+
+        def new_screen(*args, **kwargs):  # the old one died after the click
+            if args[0] == sys.executable:
+                server.notices.append("Your old screen is gone.")
+
+        with mock.patch.object(server, "run", side_effect=new_screen):
+            self.assertEqual(server.click(20, 30), "ok\nYour old screen is gone.")
+
     def test_text_outside_ascii_gets_its_own_keys_before_it_is_typed(self):
         server = load_server()
         server.SHARED_DISPLAY = None
@@ -100,6 +116,9 @@ class DesktopMcpTests(unittest.TestCase):
             server.type_text("plain")
             self.assertEqual([c[-1] for c in calls], ["plain"])  # ASCII needs no new keys
             calls.clear()
+            server.type_text("\u00e9")
+            self.assertEqual(calls[-1], ("xmodmap", "-e", "keycode 8 = "))  # not the unused key 97
+            calls.clear()
             server.type_text("\u00e9a\u0436\x92\u00e9\U0001f680b")  # 3 characters, 2 spare keys. \x92 has no key name
         self.assertEqual([c[-1] if c[0] == "xdotool" else c[2::2] for c in calls[1:]], [
             ("keycode 8 = U00E9", "keycode 97 = U0436"), "\u00e9a\u0436\x92\u00e9",
@@ -110,6 +129,14 @@ class DesktopMcpTests(unittest.TestCase):
             calls.clear()
             server.type_text("\u00e9")
         self.assertEqual([c[0] for c in calls], ["xdotool"])
+
+    def test_a_line_break_types_a_return_key(self):
+        server = load_server()
+        typed = []
+        with mock.patch.object(server, "type_keys", typed.append):
+            server.SHARED_DISPLAY = ":99"
+            server.type_text("one\ntwo\r\n\nfour")
+        self.assertEqual(typed, ["one\rtwo\r\rfour"])  # GTK ignores the Linefeed that xdotool makes of \n
 
     def test_key_reports_a_name_xdotool_ignored_even_when_it_exits_zero(self):
         server = load_server()
@@ -125,6 +152,20 @@ class DesktopMcpTests(unittest.TestCase):
             self.assertIn("Your old screen is gone.", str(error.exception))
             run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
             self.assertEqual(server.key("ctrl+a"), "ok")
+
+    def test_drag_ends_with_three_motions_over_the_target(self):
+        server = load_server()
+        server.SHARED_DISPLAY = ":101"
+        for x2 in (0, 1, 2, 1439):
+            with mock.patch.object(subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, b"", b"")
+                server.drag(400, 300, x2, 80)
+            held = " ".join(run.call_args.args[0]).split("mousedown 1")[1].split("mouseup 1")[0]
+            moves = [tuple(map(int, m.split()[:2])) for m in held.split("mousemove ")[1:]]
+            self.assertEqual(moves[-1], (x2, 80))
+            for (x, y), (after, _) in zip(moves[-3:], moves[-2:]):
+                self.assertEqual((abs(x - after), y), (1, 80))
+            self.assertTrue(all(0 <= x < 1440 for x, _ in moves), moves)
 
     def test_windows_gives_the_place_on_the_screen_and_skips_a_window_that_closed(self):
         server = load_server()
@@ -148,6 +189,47 @@ class DesktopMcpTests(unittest.TestCase):
         with mock.patch.object(subprocess, "run", run):
             self.assertEqual(server.windows(), "0x40000c 2 -4 604 289 notes")
 
+    @unittest.skipUnless(sys.platform == "linux", "needs /proc")
+    def test_screenshot_fails_when_its_screen_is_replaced_during_it(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        alive, dies = [True], [False]  # the X server, and whether it dies after the next capture
+
+        def run(*args: str) -> bytes:
+            server.display()
+            if dies.pop():
+                alive[0] = False
+            dies.append(False)
+            return b"png"
+
+        def daemon(msg: dict) -> dict:
+            alive[0] = True
+            return {"n": 1, "display": ":101", "conn": object()}  # the old number can be free again
+
+        with mock.patch.multiple(server, run=run, daemon=daemon, drop=server.space.clear, owned=lambda: True,
+                                 answers=lambda path: alive[0], app_windows=lambda *a, **k: ["0x1"]):
+            server.display()
+            dies[0] = True
+            with self.assertRaisesRegex(RuntimeError, "(?s)replaced.*old screen is gone"):
+                server.screenshot()
+            self.assertEqual(server.screenshot().data, b"png")
+
+    def test_one_non_utf8_title_does_not_hide_the_other_windows(self):
+        server = load_server()
+        server.SHARED_DISPLAY = ":101"
+        titles = {"0x1": b"M\xfcller\n", "0x2": "café\n".encode()}
+
+        def run(args, **kwargs):
+            if args[1] == "getwindowname":
+                out = titles[args[2]].decode(errors=kwargs.get("errors", "strict"))
+            else:
+                out = "  Absolute upper-left X:  1\n  Absolute upper-left Y:  2\n  Width: 30\n  Height: 40\n"
+            return subprocess.CompletedProcess(args, 0, out, "")
+
+        with mock.patch.object(server, "xprop", side_effect=["window id # 0x1, 0x2", "", ""]), \
+                mock.patch.object(subprocess, "run", run):
+            self.assertEqual(server.windows(), "0x1 1 2 30 40 M\ufffdller\n0x2 1 2 30 40 café")
+
     def test_the_socket_file_of_a_killed_x_server_is_not_a_screen(self):
         server = load_server()
         with tempfile.TemporaryDirectory() as tmp:
@@ -158,6 +240,40 @@ class DesktopMcpTests(unittest.TestCase):
                 self.assertTrue(server.answers(str(path)))
             self.assertTrue(path.exists())
             self.assertFalse(server.answers(str(path)))
+
+    @unittest.skipUnless(sys.platform == "linux", "needs /proc")
+    def test_apps_still_open_after_the_session_folder_is_removed(self):
+        server = load_server()
+        server.SHARED_DISPLAY = None
+        self.addCleanup(os.chdir, os.getcwd())
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve() / "worktree"
+            work.mkdir()
+            os.chdir(work)
+            work.rmdir()
+            with mock.patch.object(server, "owned", return_value=False), \
+                    mock.patch.object(server, "daemon", return_value={"n": 1, "display": ":101"}) as daemon:
+                server.launch("xterm")
+                self.assertEqual(daemon.call_args.args[0]["cwd"], "/")
+                work.mkdir()  # the branch with this folder is back
+                server.launch("xterm")
+                self.assertEqual(daemon.call_args.args[0]["cwd"], str(work))
+
+    def test_function_keys_are_sent_by_keycode_because_xdotool_adds_alt_to_their_names(self):
+        server = load_server()
+        calls = []
+
+        def run(*args: str, timeout: float = 30) -> bytes:
+            calls.append(args)
+            return (b"keycode  67 = F1 F1 F1 F1 F1 F1 XF86Switch_VT_1\nkeycode  70 = F4 F4\n"
+                    b"keycode  76 = F10 F10\nkeycode  86 = KP_Add KP_Add\n") if args[0] == "xmodmap" else b""
+
+        with mock.patch.object(server, "run", run):
+            server.key("F1 alt+F4 ctrl+shift+F10 KP_Add F13 a")
+            self.assertEqual(calls.pop(), ("xdotool", "key", "--", "67", "alt+70", "ctrl+shift+76", "86", "F13", "a"))
+            calls.clear()
+            server.key("ctrl+l XF86Reload Return")
+            self.assertEqual(calls, [("xdotool", "key", "--", "ctrl+l", "XF86Reload", "Return")])
 
     def test_a_folder_in_tmp_from_another_account_is_refused(self):
         spec = importlib.util.spec_from_file_location("desktop_mcp", SERVER)

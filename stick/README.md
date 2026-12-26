@@ -32,9 +32,12 @@ This page is the reference for people who want to know or change how it works.
 
 ## Settings
 
-Put them in a file and name it in `T3OS_CONFIG`, one `KEY=value` for each line.
-You can also set them as environment variables, which win over the file. Use
-absolute paths, `~/` or `$HOME/`. Quote values with spaces or `#`.
+Put one `KEY=value` per line in the file named by `T3OS_CONFIG`. Quote values
+with spaces or `#`. In this file, the builder accepts absolute paths and expands
+`~/` and `$HOME/` even inside quotes, so `T3OS_LAYER="~/my layer"` works.
+
+Environment variables override the file. Bash leaves a quoted `~` unchanged,
+so run `T3OS_LAYER="$HOME/my layer" stick/build.sh` to use the same path.
 
 | Setting | Meaning | Default |
 |---|---|---|
@@ -119,8 +122,8 @@ The installer uses one disk.
 
 Each agent session can have its own X display, made by the `t3os-space` daemon.
 The `desktop` MCP server asks for it at the first desktop action. The screen and
-its apps end when the session ends. Apps that the desktop tools start can use at
-most 6 GB of memory and 1 GB of swap for each screen.
+its apps end 30 minutes after the session ends. Apps that the desktop tools start
+can use at most 6 GB of memory and 1 GB of swap for each screen.
 
 - Shells and T3 Code start without a `DISPLAY`. A stuck X server can stop even a
   headless Chromium that inherits it.
@@ -135,6 +138,9 @@ most 6 GB of memory and 1 GB of swap for each screen.
   one uses about 15 MB.
 - The main screen is `:99`, on VNC port 5999. Screen N is `:100+N`, on VNC port
   5910+N. `tailscale serve` shares the ports on your tailnet.
+- T3 Code ends an agent after **Stop**, and 2 to 8 minutes after its last answer. The
+  next message starts it again, and its first desktop action gives it the same screen
+  back. At most 3 screens wait like this. With more, the oldest one closes early.
 - `t3os-spaced` keeps a silent viewer on each screen. With no viewer, Xvnc shows one
   frame a second, and apps that wait for each frame look frozen.
 
@@ -175,6 +181,8 @@ A PC with an empty battery can have a very wrong clock, and then downloads fail.
 First boot compares the clock with `https://pkgs.tailscale.com` and corrects it. It
 accepts an expired certificate, but still checks who signed it and for which host.
 After that, chrony keeps the time from the servers of Ubuntu and Cloudflare.
+
+On a restricted network, allow outbound UDP 123 (NTP) and TCP 4460 (NTS) to them.
 
 ## Memory
 

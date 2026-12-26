@@ -18,6 +18,15 @@ doctor = importlib.util.module_from_spec(_spec)
 _loader.exec_module(doctor)
 
 
+class TimeTests(unittest.TestCase):
+    def test_synchronization_is_independent_of_the_http_clock_offset(self):
+        for rc, value, expected in ((0, "no\n", doctor.WARN), (0, "yes\n", doctor.OK),
+                                    (0, "", doctor.SKIP), (None, "", doctor.SKIP)):
+            with self.subTest(value=value), mock.patch.object(doctor, "run", return_value=(rc, value, "")) as run:
+                self.assertEqual(doctor.boot_time_sync(None)[0], expected)
+                run.assert_called_once_with(["timedatectl", "show", "-p", "NTPSynchronized", "--value"], timeout=3)
+
+
 class VncTests(unittest.TestCase):
     def test_the_managed_screen_needs_a_password_even_when_listening(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "run") as run, \
@@ -49,6 +58,19 @@ class VncTests(unittest.TestCase):
             self.assertEqual(doctor.screen_vnc(box), (doctor.OK, "Screen Sharing on"))
 
 
+class OomTests(unittest.TestCase):
+    def test_oomd_query_failure_warns_but_an_empty_journal_is_ok(self):
+        with mock.patch.object(doctor, "run") as run:
+            for rc in (None, 1):
+                with self.subTest(rc=rc):
+                    run.side_effect = [(1, "", ""), (rc, "", "unavailable")]
+                    status, detail = doctor.jobs_oom(None)
+                    self.assertEqual(status, doctor.WARN)
+                    self.assertIn("systemd-oomd journal unavailable", detail)
+            run.side_effect = [(1, "", ""), (0, "", "")]
+            self.assertEqual(doctor.jobs_oom(None), (doctor.OK, "no OOM kills in 30 days"))
+
+
 class OrphanTests(unittest.TestCase):
     def test_a_service_of_its_own_is_not_an_orphan(self):
         units = {"11": "app.slice/run-u5.service", "12": "app.slice/t3code.service", "13": "session-4.scope"}
@@ -62,6 +84,29 @@ class OrphanTests(unittest.TestCase):
                 return doctor.jobs_orphans(None)
         self.assertEqual(orphans("11")[0], doctor.OK)
         self.assertEqual(orphans("11", "12", "13"), (doctor.WARN, "2 orphan dev servers, oldest 2 days"))
+
+    def test_a_program_that_only_reads_a_vite_log_is_not_a_dev_server(self):
+        for args, status in (("tail -f /tmp/build.log", doctor.OK), ("tail -f /tmp/vite.log", doctor.OK),
+                             ("node vite", doctor.WARN), ("pnpm dev", doctor.WARN),
+                             ("python3 -m http.server", doctor.WARN)):
+            with self.subTest(args=args):
+                row = f"13 1 2-00:00:00 {args}\n"
+                with mock.patch.object(doctor, "run", return_value=(0, row, "")), \
+                        mock.patch.object(doctor, "read", return_value="0::/user.slice/session-4.scope\n"):
+                    self.assertEqual(doctor.jobs_orphans(None)[0], status)
+
+
+class GitPackTests(unittest.TestCase):
+    def test_a_pack_renamed_during_the_scan_does_not_hide_other_packs(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "CODE_ROOTS", ("code",)):
+            box = mock.Mock(home=Path(tmp))
+            packs = box.home / "code/project/.git/objects/pack"
+            packs.mkdir(parents=True)
+            files = [packs / f"tmp_pack_{name}" for name in ("one", "gone", "two")]
+            files[0].touch()
+            files[2].touch()
+            with mock.patch.object(Path, "glob", return_value=files):
+                self.assertEqual(doctor.limits_git_tmp_packs(box), (doctor.OK, "2 leftover packs"))
 
 
 class ShellTests(unittest.TestCase):
@@ -78,6 +123,25 @@ class ShellTests(unittest.TestCase):
             self.assertEqual(doctor.shell_node(box), (doctor.OK, "v22.0.0"))
 
 
+class ScreenControlTests(unittest.TestCase):
+    def test_t3os_needs_the_commands_the_desktop_server_runs(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "MANIFEST", Path(tmp, "AGENTS.md")):
+            box = object.__new__(doctor.Box)
+            box.linux, box.path = True, tmp
+            for name in ("ydotool", "scrot"):
+                Path(tmp, name).symlink_to(sys.executable)
+            self.assertEqual(doctor.screen_control(box), (doctor.OK, ""))  # other Linux host
+
+            doctor.MANIFEST.touch()
+            self.assertEqual(doctor.screen_control(box), (doctor.WARN, "missing xdotool, import"))
+            Path(tmp, "xdotool").symlink_to(sys.executable)
+            self.assertEqual(doctor.screen_control(box), (doctor.WARN, "missing import"))
+            Path(tmp, "import").symlink_to(sys.executable)
+            self.assertEqual(doctor.screen_control(box), (doctor.OK, ""))
+            Path(tmp, "xdotool").unlink()
+            self.assertEqual(doctor.screen_control(box), (doctor.WARN, "missing xdotool"))
+
+
 class DesktopMcpTests(unittest.TestCase):
     @unittest.skipIf(sys.version_info < (3, 11), "needs tomllib")
     def test_codex_settings_are_checked_even_when_claude_works(self):
@@ -86,22 +150,26 @@ class DesktopMcpTests(unittest.TestCase):
                     f'command = "/usr/bin/python3"\nargs = ["{script}"]\n')
         box = object.__new__(doctor.Box)
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "mcp_tools") as probe:
-            probe.side_effect = lambda command, env: ([], "gone") if "/gone/" in command[0] else (["screenshot"], "")
+            probe.return_value = (["screenshot"], "")
             box.home, box.env = Path(tmp), {}
             server = {"command": "/usr/bin/python3", "args": [script]}
             (box.home / ".claude.json").write_text(json.dumps({"mcpServers": {"desktop": server}}))
             (box.home / ".codex").mkdir()
             for text, status, detail, started in (
                 (settings, doctor.OK, "Claude Code and Codex", 1),
-                (settings.replace("/usr/bin/", ""), doctor.OK, "Claude Code and Codex", 2),
+                (settings.replace("/usr/bin/", ""), doctor.FAIL, "Codex must start", 1),
                 (settings.replace("default_", "  default_").replace('["', '["-u", "'), doctor.OK, "Claude Code and Codex", 2),
                 ("", doctor.FAIL, "not set up in Codex", 1),
                 (settings.replace("default_", "# default_"), doctor.FAIL, "Codex asks", 1),
                 (settings + "enabled = false\n", doctor.FAIL, "disabled in Codex", 1),
-                (settings + "enabled = \n", doctor.FAIL, "Codex must start", 1),
+                (settings + "enabled = \n", doctor.FAIL, "Codex cannot read", 1),
+                (settings + settings, doctor.FAIL, "Codex cannot read", 1),
+                (settings.replace("[mcp", "  [mcp"), doctor.OK, "Claude Code and Codex", 1),
+                (settings.replace("default_", "# default_") + '  [mcp_servers.other]\n  default_tools_approval_mode = "approve"\n',
+                 doctor.FAIL, "Codex asks", 1),
                 (settings.replace(f'["{script}"]', "[1]"), doctor.FAIL, "Codex must start", 1),
                 (settings.replace(f'["{script}"]', f'"{script}"'), doctor.FAIL, "Codex must start", 1),
-                (settings.replace("/usr/bin/", "/gone/"), doctor.FAIL, "does not start in Codex: gone", 2),
+                (settings.replace("/usr/bin/", "/tmp/"), doctor.FAIL, "Codex must start", 1),
                 (settings.replace(script, "/other.py"), doctor.FAIL, "Codex must start", 1),
                 (settings.replace("python3", "touch"), doctor.FAIL, "Codex must start", 1),
             ):
@@ -112,6 +180,48 @@ class DesktopMcpTests(unittest.TestCase):
                     self.assertEqual(result[0], status)
                     self.assertIn(detail, result[1])
                     self.assertEqual(probe.call_count, started)
+
+    def test_claude_settings_must_also_match_the_desktop_server_allowlist(self):
+        script = "/usr/local/lib/t3os/desktop_mcp.py"
+        box = object.__new__(doctor.Box)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "mcp_tools", return_value=(["screenshot"], "")) as probe:
+            box.home, box.env = Path(tmp), {}
+            (box.home / ".codex").mkdir()
+            (box.home / ".codex/config.toml").write_text("")
+            for payload, detail, started in (
+                ({"mcpServers": {"desktop": {"command": "/usr/bin/python3", "args": ["-u", script]}}}, "not set up in Codex", 1),
+                ({"mcpServers": {"desktop": {"command": "/usr/bin/touch", "args": ["/tmp/x"]}}}, "Claude Code must start", 0),
+                ({"mcpServers": {"desktop": {"command": "/usr/bin/python3", "args": ["/other.py"]}}}, "Claude Code must start", 0),
+                ({"mcpServers": {"desktop": {"command": "/usr/bin/python3", "args": [1]}}}, "Claude Code must start", 0),
+                ({"mcpServers": {"desktop": {"command": "/usr/bin/python3", "args": script}}}, "Claude Code must start", 0),
+                ({"mcpServers": {"desktop": {"command": "/usr/bin/python3 -u", "args": [script]}}}, "Claude Code must start", 0),
+                ({"mcpServers": {"desktop": "broken"}}, "Claude Code must start", 0),
+                ([], "not set up in Claude Code", 0),
+            ):
+                with self.subTest(payload=payload):
+                    (box.home / ".claude.json").write_text(json.dumps(payload))
+                    probe.reset_mock()
+                    status, message = doctor.screen_desktop_mcp(box)
+                    self.assertEqual(status, doctor.FAIL)
+                    self.assertIn(detail, message)
+                    self.assertEqual(probe.call_count, started)
+
+    @unittest.skipIf(sys.version_info < (3, 11), "needs tomllib")
+    def test_matching_unallowed_commands_in_claude_and_codex_are_both_rejected(self):
+        box = object.__new__(doctor.Box)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(doctor, "mcp_tools") as probe:
+            box.home, box.env = Path(tmp), {}
+            (box.home / ".claude.json").write_text(json.dumps(
+                {"mcpServers": {"desktop": {"command": "/usr/bin/touch", "args": ["/tmp/x"]}}}))
+            (box.home / ".codex").mkdir()
+            (box.home / ".codex/config.toml").write_text(
+                '[mcp_servers.desktop]\ndefault_tools_approval_mode = "approve"\n'
+                'command = "/usr/bin/touch"\nargs = ["/tmp/x"]\n')
+            status, message = doctor.screen_desktop_mcp(box)
+            self.assertEqual(status, doctor.FAIL)
+            self.assertIn("Claude Code must start", message)
+            self.assertIn("Codex must start", message)
+            self.assertEqual(probe.call_count, 0)
 
 
 class ParserTests(unittest.TestCase):
@@ -124,10 +234,25 @@ class ParserTests(unittest.TestCase):
         text = " sleep                1 (sleep prevented by Amphetamine, powerd)\n SleepDisabled\t\t1\n womp 0\n"
         self.assertEqual(doctor.pmset_values(text), {"sleep": 1, "SleepDisabled": 1, "womp": 0})
 
+    def test_sleep_needs_a_state_for_each_target(self):
+        box = object.__new__(doctor.Box)
+        box.linux = True
+        # is-enabled exits nonzero even when every target is masked.
+        for rc, states, status in ((None, "", doctor.WARN), (1, "masked\n" * 3, doctor.WARN),
+                                   (1, "masked\n" * 4, doctor.OK), (0, "masked\n" * 3 + "static\n", doctor.WARN)):
+            with self.subTest(states=states), mock.patch.object(doctor, "run", return_value=(rc, states, "")):
+                self.assertEqual(doctor.boot_sleep(box)[0], status)
+
     def test_toml_top_ignores_keys_inside_sections(self):
         text = 'model = "x"\nsandbox_mode = "danger-full-access"\n[profiles.safe]\napproval_policy = "never"\n'
         self.assertEqual(doctor.toml_top(text, "sandbox_mode"), "danger-full-access")
         self.assertIsNone(doctor.toml_top(text, "approval_policy"))
+
+    def test_toml_top_reads_single_quoted_codex_settings(self):
+        text = "sandbox_mode = 'danger-full-access'\napproval_policy = 'never' # no prompts\n"
+        self.assertEqual(doctor.toml_top(text, "sandbox_mode"), "danger-full-access")
+        self.assertEqual(doctor.toml_top(text, "approval_policy"), "never")
+        self.assertIsNone(doctor.toml_top("approval_policy = 'never\"", "approval_policy"))
 
     def test_snapper_subvolumes(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -232,6 +357,85 @@ class ParserTests(unittest.TestCase):
     def test_every_check_belongs_to_a_known_group(self):
         groups = {group for group, _, _ in doctor.CHECKS}
         self.assertEqual(groups, set(doctor.GROUPS))
+
+
+class GitTmpPacksTests(unittest.TestCase):
+    def _box(self, home: Path):
+        box = object.__new__(doctor.Box)
+        box.home = home
+        return box
+
+    def _add_pack(self, repo: Path, name: str, size: int) -> None:
+        pack_dir = repo / ".git/objects/pack"
+        pack_dir.mkdir(parents=True, exist_ok=True)
+        with open(pack_dir / name, "wb") as f:
+            f.truncate(size)
+
+    def test_repo_working_tree_is_deferred_and_does_not_starve_sibling_repos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            huge = home / "code/aaa-huge-repo"
+            (huge / ".git/objects/pack").mkdir(parents=True)
+            for i in range(250):
+                (huge / f"sub_{i:03d}").mkdir()
+            # Depth-3 repo sits behind huge's depth-2 subdirs in both DFS and unpruned BFS.
+            self._add_pack(home / "code/zzz-org/team/broken-repo", "tmp_pack_leftover", 2 * 10**9)
+
+            ticks = iter([i * 0.05 for i in range(10_000)])
+            tick = lambda: next(ticks)
+            with mock.patch.object(doctor.time, "time", side_effect=tick), \
+                    mock.patch.object(doctor.time, "monotonic", side_effect=tick):
+                status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual(status, doctor.WARN)
+        self.assertIn("1 leftover git tmp_pack files", detail)
+
+    def test_finds_packs_up_to_depth_4_and_skips_hidden_node_modules_and_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            # Depths 0, 1, and 4 are scanned; depth 5, hidden dirs, and node_modules are skipped.
+            self._add_pack(home / "code", "tmp_pack_root", 100)
+            self._add_pack(home / "code/one", "tmp_pack_d1", 200)
+            self._add_pack(home / "code/a/b/c/d4", "tmp_pack_d4", 300)
+            self._add_pack(home / "code/a/b/c/d/d5", "tmp_pack_d5", 2 * 10**9)
+            self._add_pack(home / "code/.hidden/repo", "tmp_pack_hid", 2 * 10**9)
+            self._add_pack(home / "code/node_modules/pkg", "tmp_pack_nm", 2 * 10**9)
+            # On case-sensitive filesystems, symlink Code -> code to model APFS ~/code == ~/Code.
+            if not (home / "Code").exists():
+                (home / "Code").symlink_to(home / "code")
+            status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual((status, detail), (doctor.OK, "3 leftover packs"))
+
+    def test_deadline_stops_scanning_later_code_roots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self._add_pack(home / "code", "tmp_pack_early", 100)
+            (home / "code/repo").mkdir(parents=True)
+            self._add_pack(home / "src", "tmp_pack_late", 2 * 10**9)
+            # Deadline expires while scanning code/; src/ must not be entered.
+            ticks = iter([0.0, 0.1, 0.2, 11.0, 12.0, 13.0])
+            tick = lambda: next(ticks)
+            with mock.patch.object(doctor.time, "time", side_effect=tick), \
+                    mock.patch.object(doctor.time, "monotonic", side_effect=tick):
+                status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual((status, detail), (doctor.OK, "1 leftover packs"))
+
+    def test_nested_repo_inside_a_repo_is_still_found_when_time_allows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "code/parent/.git/objects/pack").mkdir(parents=True)
+            self._add_pack(home / "code/parent/child", "tmp_pack_nested", 55 * 10**9)
+            (home / "code/parent/link").symlink_to("child")  # the same repo, not a second one
+            status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual(status, doctor.FAIL)
+        self.assertIn("1 leftover git tmp_pack files", detail)
+
+    def test_large_leftover_packs_trigger_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self._add_pack(home / "code/huge", "tmp_pack_giant", 55 * 10**9)
+            status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual(status, doctor.FAIL)
+        self.assertIn("1 leftover git tmp_pack files", detail)
 
 
 if __name__ == "__main__":
