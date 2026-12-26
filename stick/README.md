@@ -32,9 +32,12 @@ This page is the reference for people who want to know or change how it works.
 
 ## Settings
 
-Put them in a file and name it in `T3OS_CONFIG`, one `KEY=value` for each line.
-You can also set them as environment variables, which win over the file. Use
-absolute paths, `~/` or `$HOME/`. Quote values with spaces or `#`.
+Put one `KEY=value` per line in the file named by `T3OS_CONFIG`. Quote values
+with spaces or `#`. In this file, the builder accepts absolute paths and expands
+`~/` and `$HOME/` even inside quotes, so `T3OS_LAYER="~/my layer"` works.
+
+Environment variables override the file. Bash leaves a quoted `~` unchanged,
+so run `T3OS_LAYER="$HOME/my layer" stick/build.sh` to use the same path.
 
 | Setting | Meaning | Default |
 |---|---|---|
@@ -175,6 +178,8 @@ A PC with an empty battery can have a very wrong clock, and then downloads fail.
 First boot compares the clock with `https://pkgs.tailscale.com` and corrects it. It
 accepts an expired certificate, but still checks who signed it and for which host.
 After that, chrony keeps the time from the servers of Ubuntu and Cloudflare.
+
+On a restricted network, allow outbound UDP 123 (NTP) and TCP 4460 (NTS) to them.
 
 ## Memory
 
