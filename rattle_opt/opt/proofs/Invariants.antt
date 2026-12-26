@@ -1,8 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.t3os_base.specs use has_nul_entry_up_to, sum_cnt, sum_sz, sum_vis
-from Rattle.t3os_opt.crate.given use env_contains_opt-given, pack_scan_opt-given
+from Rattle.t3os_base.specs use has_nul_entry_up_to, sum_cnt, sum_readdir_opt, sum_sz, sum_vis
+from Rattle.t3os_opt.crate.given use env_contains_opt-given, pack_scan_depth4_opt-given, pack_scan_opt-given
 from RattleGenerated.Prelude use false, length, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
 
 abbrev pub env_contains_opt {𝓁} : env_contains_opt-given {𝓁, _}
@@ -23,5 +23,16 @@ pack_scan_opt = record {
     × (now.cnt ≡ sum_cnt now.depth.now now.is_git.now now.pcnt.now now.i)
     × (now.sz ≡ sum_sz now.depth.now now.is_git.now now.psz.now now.i)
     × (now.vis ≤ sum_vis now.depth.now now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub pack_scan_depth4_opt {𝓁} : pack_scan_depth4_opt-given {𝓁, _}
+pack_scan_depth4_opt = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (now.cnt ≡ sum_cnt now.depth.now now.is_git.now now.pcnt.now now.i)
+    × (now.sz ≡ sum_sz now.depth.now now.is_git.now now.psz.now now.i)
+    × (now.readdirs ≡ sum_readdir_opt now.depth.now now.i)
+    × (now.readdirs ≤ sum_vis now.depth.now now.i);
   loop-i-measure = λ now. now.n - now.i;
 }

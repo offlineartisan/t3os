@@ -43,6 +43,13 @@ void t3os_rattle_pack_scan_opt(const uint8_t *depth_ptr, size_t depth_len,
                                size_t n,
                                uint64_t *out_ptr, size_t out_len);
 
+void t3os_rattle_pack_scan_depth4_opt(const uint8_t *depth_ptr, size_t depth_len,
+                                      const uint8_t *is_git_ptr, size_t is_git_len,
+                                      const uint64_t *pcnt_ptr, size_t pcnt_len,
+                                      const uint64_t *psz_ptr, size_t psz_len,
+                                      size_t n,
+                                      uint64_t *out_ptr, size_t out_len);
+
 #ifdef __cplusplus
 }
 #endif

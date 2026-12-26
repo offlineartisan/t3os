@@ -83,3 +83,29 @@ pub extern "C" fn t3os_rattle_pack_scan_opt(
     out[1] = sz;
     out[2] = vis as u64;
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn t3os_rattle_pack_scan_depth4_opt(
+    depth: &[u8],
+    is_git: &[u8],
+    pcnt: &[u64],
+    psz: &[u64],
+    n: usize,
+    out: &mut [u64],
+)
+    requires {
+        (n ≤ length depth.now)
+        × (n ≤ length is_git.now)
+        × (n ≤ length pcnt.now)
+        × (n ≤ length psz.now)
+        × (3 ≤ length out.old)
+        × (sum_cnt depth.now is_git.now pcnt.now n < 2 ^ 64)
+        × (sum_sz depth.now is_git.now psz.now n < 2 ^ 64)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    let (cnt, sz, readdirs) = t3os_opt::pack_scan_depth4_opt(depth, is_git, pcnt, psz, n);
+    out[0] = cnt;
+    out[1] = sz;
+    out[2] = readdirs as u64;
+}

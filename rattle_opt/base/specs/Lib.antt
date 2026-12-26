@@ -55,3 +55,10 @@ node_vis depth i = cond (leb (get_or depth i 99) 4) 1 0
 abbrev pub sum_vis : List ℕ → ℕ → ℕ
 sum_vis _ zero = 0
 sum_vis depth (suc k) = sum_vis depth k + node_vis depth k
+
+abbrev pub node_readdir_opt : List ℕ → ℕ → ℕ
+node_readdir_opt depth i = cond (leb (get_or depth i 99) 3) 1 0
+
+abbrev pub sum_readdir_opt : List ℕ → ℕ → ℕ
+sum_readdir_opt _ zero = 0
+sum_readdir_opt depth (suc k) = sum_readdir_opt depth k + node_readdir_opt depth k

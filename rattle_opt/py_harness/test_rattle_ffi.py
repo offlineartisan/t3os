@@ -50,6 +50,12 @@ def load_lib(so_path: Path) -> ctypes.CDLL:
         sz_p, ctypes.c_size_t, ctypes.c_size_t, u64_p, ctypes.c_size_t,
     ]
     lib.t3os_rattle_pack_scan_opt.restype = None
+    lib.t3os_rattle_pack_scan_depth4_opt.argtypes = [
+        u8_p, ctypes.c_size_t, u8_p, ctypes.c_size_t,
+        u64_p, ctypes.c_size_t, u64_p, ctypes.c_size_t,
+        ctypes.c_size_t, u64_p, ctypes.c_size_t,
+    ]
+    lib.t3os_rattle_pack_scan_depth4_opt.restype = None
     return lib
 
 
@@ -162,14 +168,49 @@ def test_pack_scan_parity(lib: ctypes.CDLL) -> int:
     return checked
 
 
+def test_pack_scan_depth4_parity(lib: ctypes.CDLL) -> int:
+    """Parity over arbitrary forests INCLUDING nested .git repositories at depths 0..5."""
+    rng = random.Random(20261228)
+    checked = 0
+    for _ in range(2000):
+        n = rng.randint(1, 80)
+        nodes = []
+        for _ in range(n):
+            d = rng.randint(0, 5)
+            g = 1 if rng.random() < 0.35 else 0
+            c = rng.randint(0, 5) if g else 0
+            s = rng.randint(0, 5_000_000_000) if c else 0
+            nodes.append((d, g, c, s))
+        depth = (ctypes.c_uint8 * n)(*(x[0] for x in nodes))
+        is_git = (ctypes.c_uint8 * n)(*(x[1] for x in nodes))
+        pcnt = (ctypes.c_uint64 * n)(*(x[2] for x in nodes))
+        psz = (ctypes.c_uint64 * n)(*(x[3] for x in nodes))
+        out_base = (ctypes.c_uint64 * 3)()
+        out_d4 = (ctypes.c_uint64 * 3)()
+        lib.t3os_rattle_pack_scan_base(depth, n, is_git, n, pcnt, n, psz, n, n, out_base, 3)
+        lib.t3os_rattle_pack_scan_depth4_opt(depth, n, is_git, n, pcnt, n, psz, n, n, out_d4, 3)
+        ref_cnt = sum(x[2] for x in nodes if x[0] <= 4 and x[1])
+        ref_sz = sum(x[3] for x in nodes if x[0] <= 4 and x[1])
+        ref_rd = sum(1 for x in nodes if x[0] <= 3)
+        assert (out_d4[0], out_d4[1], out_d4[2]) == (ref_cnt, ref_sz, ref_rd), (list(out_d4), ref_cnt, ref_sz, ref_rd)
+        assert (out_d4[0], out_d4[1]) == (out_base[0], out_base[1])
+        assert out_d4[2] <= out_base[2]
+        checked += 1
+    return checked
+
+
 def main() -> int:
     so_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "build/libt3os_rattle.so"
     lib = load_lib(so_path)
     t0 = time.perf_counter()
     env_n = test_env_parity(lib)
     pack_n = test_pack_scan_parity(lib)
+    d4_n = test_pack_scan_depth4_parity(lib)
     dt = (time.perf_counter() - t0) * 1000
-    print(f"PASS: env_contains parity={env_n} cases (0 mismatches), pack_scan parity={pack_n} forests (0 mismatches) in {dt:.1f} ms")
+    print(
+        f"PASS: env_contains parity={env_n} cases, pack_scan parity={pack_n} forests, "
+        f"pack_scan_depth4 parity={d4_n} nested forests (0 mismatches) in {dt:.1f} ms"
+    )
     return 0
 
 

@@ -8,7 +8,7 @@
 //!    discovered Git repositories (models pruned traversal in `bin/t3os-doctor`).
 
 ghost { from native.List use get_or };
-ghost { from Rattle.t3os_base.specs use has_nul_entry, sum_cnt, sum_sz, sum_vis };
+ghost { from Rattle.t3os_base.specs use has_nul_entry, sum_cnt, sum_readdir_opt, sum_sz, sum_vis };
 
 /// Zero-copy NUL-delimited scanner with first-byte + boundary pre-filter.
 #[total]
@@ -96,6 +96,55 @@ pub fn pack_scan_opt(
     (cnt, sz, vis)
 }
 
+/// Depth-4 `.git`-only stat scan: visits every node up to depth 4 (including nested `.git` repos),
+/// performing directory `readdir` only for `depth <= 3` and a direct `.git` stat at `depth == 4`.
+/// Proved to return identical `(pack_count, pack_bytes)` to `pack_scan_base` with
+/// `readdirs == sum_readdir_opt <= sum_vis` on every arbitrary directory forest.
+#[total]
+pub fn pack_scan_depth4_opt(
+    depth: &[u8],
+    is_git: &[u8],
+    pcnt: &[u64],
+    psz: &[u64],
+    n: usize,
+) -> (u64, u64, usize)
+    requires {
+        (n ≤ length depth.now)
+        × (n ≤ length is_git.now)
+        × (n ≤ length pcnt.now)
+        × (n ≤ length psz.now)
+        × (sum_cnt depth.now is_git.now pcnt.now n < 2 ^ 64)
+        × (sum_sz depth.now is_git.now psz.now n < 2 ^ 64)
+    }
+    ensures {
+        (result.0 ≡ sum_cnt depth.now is_git.now pcnt.now n)
+        × (result.1 ≡ sum_sz depth.now is_git.now psz.now n)
+        × (result.2 ≡ sum_readdir_opt depth.now n)
+        × (result.2 ≤ sum_vis depth.now n)
+    }
+{
+    let mut i: usize = 0;
+    let mut cnt: u64 = 0;
+    let mut sz: u64 = 0;
+    let mut readdirs: usize = 0;
+    while i < n {
+        if depth[i] == 4 {
+            if is_git[i] != 0 {
+                cnt += pcnt[i];
+                sz += psz[i];
+            }
+        } else if depth[i] < 4 {
+            readdirs += 1;
+            if is_git[i] != 0 {
+                cnt += pcnt[i];
+                sz += psz[i];
+            }
+        }
+        i += 1;
+    }
+    (cnt, sz, readdirs)
+}
+
 #[test]
 fn test_t3os_opt_kernels()
     panics_only_if { ⊤ }
@@ -115,4 +164,13 @@ fn test_t3os_opt_kernels()
     assert_eq!(cnt, 3);
     assert_eq!(sz, 1500);
     assert_eq!(vis, 3);
+
+    let depth2: [u8; 5] = [0, 1, 2, 3, 4];
+    let is_git2: [u8; 5] = [0, 1, 0, 0, 1];
+    let pcnt2: [u64; 5] = [0, 2, 0, 0, 3];
+    let psz2: [u64; 5] = [0, 1000, 0, 0, 700];
+    let (cnt2, sz2, rd2) = pack_scan_depth4_opt(&depth2, &is_git2, &pcnt2, &psz2, 5);
+    assert_eq!(cnt2, 5);
+    assert_eq!(sz2, 1700);
+    assert_eq!(rd2, 4);
 }

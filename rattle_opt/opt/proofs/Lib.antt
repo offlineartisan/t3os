@@ -11,6 +11,11 @@ from Rattle.t3os_opt.crate.needs use
     env_contains_opt-returns-goal,
     env_contains_opt-returns-then-match_bytes-goal,
     env_contains_opt-returns-then-n-m-goal,
+    pack_scan_depth4_opt-overflow_add-cnt-goal,
+    pack_scan_depth4_opt-overflow_add-cnt-then-is_git-ne0-goal,
+    pack_scan_depth4_opt-overflow_add-readdirs-goal,
+    pack_scan_depth4_opt-overflow_add-sz-goal,
+    pack_scan_depth4_opt-overflow_add-sz-then-is_git-ne0-goal,
     pack_scan_opt-loop-i-preserved-goal,
     pack_scan_opt-overflow_add-cnt-goal,
     pack_scan_opt-overflow_add-sz-goal,
@@ -306,3 +311,48 @@ pack_scan_opt-loop-i-preserved known =
             ]
         ]
     ]
+
+pub pack_scan_depth4_opt-overflow_add-readdirs {𝓁} : pack_scan_depth4_opt-overflow_add-readdirs-goal {𝓁}
+pack_scan_depth4_opt-overflow_add-readdirs known =
+    let hle = sum_vis_le known.args.depth.now known.loop-i.i in
+    grind (hle, known.loop-i.invariant, known.loop-i-test.is, known.ranges.n)
+
+pub pack_scan_depth4_opt-overflow_add-cnt {𝓁} : pack_scan_depth4_opt-overflow_add-cnt-goal {𝓁}
+pack_scan_depth4_opt-overflow_add-cnt known =
+    let i = known.loop-i.i in
+    let hm = sum_cnt_mono known.args.depth.now known.args.is_git.now known.args.pcnt.now (suc i) known.args.n (omega known.loop-i-test.is) in
+    let hd = get_elem?-eq-get_or known.args.depth.now 99 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hg = get_elem?-eq-get_or known.args.is_git.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hp = get_elem?-eq-get_or known.args.pcnt.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    grind (hm, hd, hg, hp, known.element-depth.is, known.element-is_git.is, known.element-pcnt.is,
+           known.loop-i.invariant, known.if-depth-eq4.is, known.if-is_git-ne0.is, known.requires)
+
+pub pack_scan_depth4_opt-overflow_add-sz {𝓁} : pack_scan_depth4_opt-overflow_add-sz-goal {𝓁}
+pack_scan_depth4_opt-overflow_add-sz known =
+    let i = known.loop-i.i in
+    let hm = sum_sz_mono known.args.depth.now known.args.is_git.now known.args.psz.now (suc i) known.args.n (omega known.loop-i-test.is) in
+    let hd = get_elem?-eq-get_or known.args.depth.now 99 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hg = get_elem?-eq-get_or known.args.is_git.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hp = get_elem?-eq-get_or known.args.psz.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    grind (hm, hd, hg, hp, known.element-depth.is, known.element-is_git.is, known.element-psz.is,
+           known.loop-i.invariant, known.if-depth-eq4.is, known.if-is_git-ne0.is, known.requires)
+
+pub pack_scan_depth4_opt-overflow_add-cnt-then-is_git-ne0 {𝓁} : pack_scan_depth4_opt-overflow_add-cnt-then-is_git-ne0-goal {𝓁}
+pack_scan_depth4_opt-overflow_add-cnt-then-is_git-ne0 known =
+    let i = known.loop-i.i in
+    let hm = sum_cnt_mono known.args.depth.now known.args.is_git.now known.args.pcnt.now (suc i) known.args.n (omega known.loop-i-test.is) in
+    let hd = get_elem?-eq-get_or known.args.depth.now 99 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hg = get_elem?-eq-get_or known.args.is_git.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hp = get_elem?-eq-get_or known.args.pcnt.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    grind (hm, hd, hg, hp, known.element-depth.is, known.element-is_git.is, known.element-pcnt.is,
+           known.loop-i.invariant, known.if-depth-lt4.is, known.if-is_git-ne0-then-depth-lt4.is, known.requires)
+
+pub pack_scan_depth4_opt-overflow_add-sz-then-is_git-ne0 {𝓁} : pack_scan_depth4_opt-overflow_add-sz-then-is_git-ne0-goal {𝓁}
+pack_scan_depth4_opt-overflow_add-sz-then-is_git-ne0 known =
+    let i = known.loop-i.i in
+    let hm = sum_sz_mono known.args.depth.now known.args.is_git.now known.args.psz.now (suc i) known.args.n (omega known.loop-i-test.is) in
+    let hd = get_elem?-eq-get_or known.args.depth.now 99 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hg = get_elem?-eq-get_or known.args.is_git.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hp = get_elem?-eq-get_or known.args.psz.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    grind (hm, hd, hg, hp, known.element-depth.is, known.element-is_git.is, known.element-psz.is,
+           known.loop-i.invariant, known.if-depth-lt4.is, known.if-is_git-ne0-then-depth-lt4.is, known.requires)
