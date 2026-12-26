@@ -444,3 +444,88 @@ tar() { :; }
                 self.assertEqual(text.count('default_tools_approval_mode = "approve"'), 1, text)
                 self.assertIn(header, text)
                 self.assertIn(("\n  " if header else "\n") + new, text)
+
+
+class GitHubSetupTests(unittest.TestCase):
+    def test_existing_signing_key_is_not_readded_under_pipefail(self):
+        # When `gh api user/ssh_signing_keys` emits more than a pipe buffer, `grep -qF`
+        # closes the pipe after matching the first line and `gh` exits with SIGPIPE (141).
+        # Under `set -o pipefail`, piping directly to `grep -qF` would treat that as a miss.
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp, "bin")
+            bin_dir.mkdir()
+            added = Path(tmp, "added")
+            key_body = "AAAAC3NzaC1lZDI1NTE5AAAAITestSigningKeyBody"
+            (bin_dir / "ssh").write_text(
+                "#!/usr/bin/env bash\n"
+                'cmd=${!#}\n'
+                'case "$cmd" in\n'
+                '  hostname) echo box ;;\n'
+                '  *"cat ~/.ssh/id_ed25519.pub"*) echo "ssh-ed25519 ' + key_body + ' box@test" ;;\n'
+                '  *"git config --global gpg.format"*) echo "gh: octocat"; echo "successfully authenticated"; echo "signing: ssh key, commits true" ;;\n'
+                '  *) exit 0 ;;\n'
+                'esac\n'
+            )
+            (bin_dir / "gh").write_text(
+                "#!/usr/bin/env bash\n"
+                'case "$1 $2" in\n'
+                '  "auth token") echo token ;;\n'
+                '  "api meta") echo "github.com ssh-ed25519 AAAA" ;;\n'
+                '  "api user/ssh_signing_keys")\n'
+                '    printf "ssh-ed25519 ' + key_body + '\\n"\n'
+                '    python3 -c \'import signal; signal.signal(signal.SIGPIPE, signal.SIG_DFL); print(("ssh-ed25519 " + "A"*100 + "\\n") * 2000)\'\n'
+                '    ;;\n'
+                '  "ssh-key add")\n'
+                '    echo "$*" >> "' + str(added) + '"\n'
+                '    exit 1\n'
+                '    ;;\n'
+                'esac\n'
+            )
+            (bin_dir / "ssh").chmod(0o755)
+            (bin_dir / "gh").chmod(0o755)
+            env = {
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "GIT_NAME": "Octo Cat",
+                "GIT_EMAIL": "octo@example.com",
+                "SIGN": "1",
+            }
+            result = subprocess.run(["bash", str(STICK / "github.sh"), "box"], env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(added.exists(), "existing signing key should not be added again")
+
+    def test_missing_signing_key_is_added(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp, "bin")
+            bin_dir.mkdir()
+            added = Path(tmp, "added")
+            key_body = "AAAAC3NzaC1lZDI1NTE5AAAAIMissingSigningKeyBody"
+            (bin_dir / "ssh").write_text(
+                "#!/usr/bin/env bash\n"
+                'cmd=${!#}\n'
+                'case "$cmd" in\n'
+                '  hostname) echo box ;;\n'
+                '  *"cat ~/.ssh/id_ed25519.pub"*) echo "ssh-ed25519 ' + key_body + ' box@test" ;;\n'
+                '  *"git config --global gpg.format"*) echo "gh: octocat"; echo "successfully authenticated"; echo "signing: ssh key, commits true" ;;\n'
+                '  *) exit 0 ;;\n'
+                'esac\n'
+            )
+            (bin_dir / "gh").write_text(
+                "#!/usr/bin/env bash\n"
+                'case "$1 $2" in\n'
+                '  "auth token") echo token ;;\n'
+                '  "api meta") echo "github.com ssh-ed25519 AAAA" ;;\n'
+                '  "api user/ssh_signing_keys") echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOtherKey" ;;\n'
+                '  "ssh-key add") echo "$*" >> "' + str(added) + '" ;;\n'
+                'esac\n'
+            )
+            (bin_dir / "ssh").chmod(0o755)
+            (bin_dir / "gh").chmod(0o755)
+            env = {
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "GIT_NAME": "Octo Cat",
+                "GIT_EMAIL": "octo@example.com",
+                "SIGN": "1",
+            }
+            result = subprocess.run(["bash", str(STICK / "github.sh"), "box"], env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("--type signing", added.read_text())
