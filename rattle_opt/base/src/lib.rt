@@ -1,0 +1,115 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Baseline Rattle models for t3os kernels:
+//! 1. `env_contains_base`: segment-by-segment NUL-delimited `/proc/<pid>/environ` matcher
+//!    (models `entry in raw.split(b"\0")`).
+//! 2. `pack_scan_base`: unpruned depth-4 directory-forest pack aggregator
+//!    (models unmodified `os.walk` in `bin/t3os-doctor` `limits_git_tmp_packs`).
+
+ghost { from native.List use get_or };
+
+#[total]
+pub fn match_bytes(buf: &[u8], needle: &[u8], pos: usize) -> bool
+    requires { pos + length needle.now ≤ length buf.now }
+    ensures { result ≡ specs.slice_eq_len buf.now needle.now pos (length needle.now) }
+{
+    let mut k: usize = 0;
+    let n = needle.len();
+    while k < n {
+        if buf[pos + k] != needle[k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// Segment-by-segment NUL-delimited scan over `buf` (models splitting `buf` on `0u8`
+/// and testing whether any resulting field equals `needle`).
+#[total]
+pub fn env_contains_base(buf: &[u8], needle: &[u8]) -> bool
+    requires {
+        (1 ≤ length needle.now)
+        × ((k : ℕ) → k < length needle.now → get_or needle.now k 1 ≢ 0)
+    }
+    ensures { result ≡ specs.has_nul_entry buf.now needle.now }
+{
+    let m = buf.len();
+    let n = needle.len();
+    let mut seg_start: usize = 0;
+    let mut i: usize = 0;
+    while i < m {
+        if buf[i] == 0 {
+            if i - seg_start == n && match_bytes(buf, needle, seg_start) {
+                return true;
+            }
+            seg_start = i + 1;
+        }
+        i += 1;
+    }
+    if m - seg_start == n && match_bytes(buf, needle, seg_start) {
+        return true;
+    }
+    false
+}
+
+/// Unpruned depth-4 pre-order forest traversal summing `tmp_pack_*` count, bytes, and visited dirs.
+#[total]
+pub fn pack_scan_base(
+    depth: &[u8],
+    is_git: &[u8],
+    pcnt: &[u64],
+    psz: &[u64],
+    n: usize,
+) -> (u64, u64, usize)
+    requires {
+        (n ≤ length depth.now)
+        × (n ≤ length is_git.now)
+        × (n ≤ length pcnt.now)
+        × (n ≤ length psz.now)
+        × (specs.sum_cnt depth.now is_git.now pcnt.now n < 2 ^ 64)
+        × (specs.sum_sz depth.now is_git.now psz.now n < 2 ^ 64)
+    }
+    ensures {
+        (result.0 ≡ specs.sum_cnt depth.now is_git.now pcnt.now n)
+        × (result.1 ≡ specs.sum_sz depth.now is_git.now psz.now n)
+        × (result.2 ≡ specs.sum_vis depth.now n)
+    }
+{
+    let mut i: usize = 0;
+    let mut cnt: u64 = 0;
+    let mut sz: u64 = 0;
+    let mut vis: usize = 0;
+    while i < n {
+        if depth[i] <= 4 {
+            vis += 1;
+            if is_git[i] != 0 {
+                cnt += pcnt[i];
+                sz += psz[i];
+            }
+        }
+        i += 1;
+    }
+    (cnt, sz, vis)
+}
+
+#[test]
+fn test_t3os_base_kernels()
+    panics_only_if { ⊤ }
+{
+    let buf: [u8; 7] = [65, 0, 68, 61, 49, 0, 66];
+    let hit: [u8; 3] = [68, 61, 49];
+    let miss: [u8; 2] = [68, 61];
+    assert_eq!(env_contains_base(&buf, &hit), true);
+    assert_eq!(env_contains_base(&buf, &miss), false);
+
+    let depth: [u8; 4] = [0, 1, 2, 1];
+    let is_git: [u8; 4] = [0, 1, 0, 1];
+    let pcnt: [u64; 4] = [0, 2, 0, 1];
+    let psz: [u64; 4] = [0, 1000, 0, 500];
+    let (cnt, sz, vis) = pack_scan_base(&depth, &is_git, &pcnt, &psz, 4);
+    assert_eq!(cnt, 3);
+    assert_eq!(sz, 1500);
+    assert_eq!(vis, 4);
+}

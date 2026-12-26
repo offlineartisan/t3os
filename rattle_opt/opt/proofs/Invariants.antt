@@ -1,0 +1,27 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.t3os_base.specs use has_nul_entry_up_to, sum_cnt, sum_sz, sum_vis
+from Rattle.t3os_opt.crate.given use env_contains_opt-given, pack_scan_opt-given
+from RattleGenerated.Prelude use false, length, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+
+abbrev pub env_contains_opt {𝓁} : env_contains_opt-given {𝓁, _}
+env_contains_opt = record {
+  loop-pos = λ now.
+    (now.pos ≤ now.limit + 1)
+    × (now.m ≡ length now.buf.now)
+    × (now.n ≡ length now.needle.now)
+    × (now.limit ≡ now.m - now.n)
+    × (has_nul_entry_up_to now.buf.now now.needle.now now.pos ≡ false);
+  loop-pos-measure = λ now. now.limit + 1 - now.pos;
+}
+
+abbrev pub pack_scan_opt {𝓁} : pack_scan_opt-given {𝓁, _}
+pack_scan_opt = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (now.cnt ≡ sum_cnt now.depth.now now.is_git.now now.pcnt.now now.i)
+    × (now.sz ≡ sum_sz now.depth.now now.is_git.now now.psz.now now.i)
+    × (now.vis ≤ sum_vis now.depth.now now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}

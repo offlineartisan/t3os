@@ -1,0 +1,57 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, cond, eqb, false, leb, length, not, true, ℕ, ◌&&◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≤◌, ◌≢◌
+from native.List use get_or
+
+-- 1. NUL-delimited /proc/<pid>/environ token matching specification
+
+abbrev pub slice_eq_len : List ℕ → List ℕ → ℕ → ℕ → Bool
+slice_eq_len _ _ _ zero = true
+slice_eq_len buf needle pos (suc k) =
+    slice_eq_len buf needle pos k && eqb (get_or buf (pos + k) 0) (get_or needle k 0)
+
+abbrev pub nul_bounded_at : List ℕ → List ℕ → ℕ → Bool
+nul_bounded_at buf needle pos =
+    leb (pos + length needle) (length buf)
+    && (eqb pos 0 || eqb (get_or buf (pos - 1) 1) 0)
+    && (eqb (pos + length needle) (length buf) || eqb (get_or buf (pos + length needle) 1) 0)
+    && slice_eq_len buf needle pos (length needle)
+
+abbrev pub has_nul_entry_up_to : List ℕ → List ℕ → ℕ → Bool
+has_nul_entry_up_to _ _ zero = false
+has_nul_entry_up_to buf needle (suc p) =
+    has_nul_entry_up_to buf needle p || nul_bounded_at buf needle p
+
+abbrev pub has_nul_entry : List ℕ → List ℕ → Bool
+has_nul_entry buf needle = has_nul_entry_up_to buf needle (length buf + 1)
+
+-- 2. Pre-order directory forest pack-scan aggregation specification (depth <= 4)
+
+abbrev pub node_cnt : List ℕ → List ℕ → List ℕ → ℕ → ℕ
+node_cnt depth is_git pcnt i =
+    cond (leb (get_or depth i 99) 4 && not (eqb (get_or is_git i 0) 0))
+         (get_or pcnt i 0)
+         0
+
+abbrev pub sum_cnt : List ℕ → List ℕ → List ℕ → ℕ → ℕ
+sum_cnt _ _ _ zero = 0
+sum_cnt depth is_git pcnt (suc k) =
+    sum_cnt depth is_git pcnt k + node_cnt depth is_git pcnt k
+
+abbrev pub node_sz : List ℕ → List ℕ → List ℕ → ℕ → ℕ
+node_sz depth is_git psz i =
+    cond (leb (get_or depth i 99) 4 && not (eqb (get_or is_git i 0) 0))
+         (get_or psz i 0)
+         0
+
+abbrev pub sum_sz : List ℕ → List ℕ → List ℕ → ℕ → ℕ
+sum_sz _ _ _ zero = 0
+sum_sz depth is_git psz (suc k) =
+    sum_sz depth is_git psz k + node_sz depth is_git psz k
+
+abbrev pub node_vis : List ℕ → ℕ → ℕ
+node_vis depth i = cond (leb (get_or depth i 99) 4) 1 0
+
+abbrev pub sum_vis : List ℕ → ℕ → ℕ
+sum_vis _ zero = 0
+sum_vis depth (suc k) = sum_vis depth k + node_vis depth k

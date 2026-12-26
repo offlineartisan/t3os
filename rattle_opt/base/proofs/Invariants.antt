@@ -1,0 +1,42 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.t3os_base.crate.given use env_contains_base-given, match_bytes-given, pack_scan_base-given
+from Rattle.t3os_base.specs use
+    has_nul_entry_up_to, slice_eq_len, sum_cnt, sum_sz, sum_vis
+from RattleGenerated.Prelude use
+    eqb, false, length, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_or
+
+abbrev pub match_bytes {𝓁} : match_bytes-given {𝓁, _}
+match_bytes = record {
+  loop-k = λ now.
+    (now.k ≤ now.n)
+    × (now.n ≡ length now.needle.now)
+    × (slice_eq_len now.buf.now now.needle.now now.pos now.k ≡ true);
+  loop-k-measure = λ now. now.n - now.k;
+}
+
+abbrev pub env_contains_base {𝓁} : env_contains_base-given {𝓁, _}
+env_contains_base = record {
+  loop-i = λ now.
+    (now.seg_start ≤ now.i)
+    × (now.i ≤ now.m)
+    × (now.m ≡ length now.buf.now)
+    × (now.n ≡ length now.needle.now)
+    × (eqb now.seg_start 0 ≡ true ⊎ get_or now.buf.now (now.seg_start - 1) 1 ≡ 0)
+    × ((j : ℕ) → now.seg_start ≤ j → j < now.i → get_or now.buf.now j 0 ≢ 0)
+    × (has_nul_entry_up_to now.buf.now now.needle.now now.seg_start ≡ false);
+  loop-i-measure = λ now. now.m - now.i;
+}
+
+abbrev pub pack_scan_base {𝓁} : pack_scan_base-given {𝓁, _}
+pack_scan_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (now.cnt ≡ sum_cnt now.depth.now now.is_git.now now.pcnt.now now.i)
+    × (now.sz ≡ sum_sz now.depth.now now.is_git.now now.psz.now now.i)
+    × (now.vis ≡ sum_vis now.depth.now now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}

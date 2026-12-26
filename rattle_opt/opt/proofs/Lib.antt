@@ -1,0 +1,308 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.t3os_base.specs use
+    has_nul_entry, has_nul_entry_up_to, node_cnt, node_sz, node_vis, nul_bounded_at, slice_eq_len,
+    sum_cnt, sum_sz, sum_vis
+from Rattle.t3os_opt.crate.needs use
+    env_contains_opt-loop-pos-preserved-goal,
+    env_contains_opt-returns-goal,
+    env_contains_opt-returns-then-match_bytes-goal,
+    env_contains_opt-returns-then-n-m-goal,
+    pack_scan_opt-loop-i-preserved-goal,
+    pack_scan_opt-overflow_add-cnt-goal,
+    pack_scan_opt-overflow_add-sz-goal,
+    pack_scan_opt-overflow_add-vis-goal
+from RattleGenerated.Prelude use
+    Bool, List, eqb, false, inl, inr, leb, length, true, ℕ, ◌&&◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?-eq-get_or, get_or
+
+pub slice_eq_len_false : (buf needle : List ℕ) (pos k n : ℕ) → k ≤ n → slice_eq_len buf needle pos k ≡ false → slice_eq_len buf needle pos n ≡ false
+slice_eq_len_false _ _ _ zero zero _ hfalse = grind hfalse
+slice_eq_len_false _ _ _ (suc _) zero hle _ = absurd (omega hle)
+slice_eq_len_false buf needle pos k (suc m) hle hfalse =
+    let cases : (k ≡ suc m) ⊎ (k ≤ m) = omega in
+    elim cases [
+      inl eq ↦ grind (eq, hfalse)
+    | inr le ↦ grind (slice_eq_len_false buf needle pos k m le hfalse)
+    ]
+
+pub slice_eq_len_mismatch : (buf needle : List ℕ) (pos k n : ℕ) → k < n → get_or buf (pos + k) 0 ≢ get_or needle k 0 → slice_eq_len buf needle pos n ≡ false
+slice_eq_len_mismatch buf needle pos k n hlt hneq =
+    let h1 : slice_eq_len buf needle pos (suc k) ≡ false = grind hneq in
+    slice_eq_len_false buf needle pos (suc k) n (omega hlt) h1
+
+pub has_nul_entry_mono : (buf needle : List ℕ) (a b : ℕ) → a ≤ b → has_nul_entry_up_to buf needle a ≡ true → has_nul_entry_up_to buf needle b ≡ true
+has_nul_entry_mono _ _ a zero hle ht = grind (hle, ht)
+has_nul_entry_mono buf needle a (suc m) hle ht =
+    let cases : (a ≡ suc m) ⊎ (a ≤ m) = omega in
+    elim cases [
+      inl eq ↦ grind (eq, ht)
+    | inr le ↦ grind (has_nul_entry_mono buf needle a m le ht)
+    ]
+
+pub has_nul_entry_at_true : (buf needle : List ℕ) (p b : ℕ) → p < b → nul_bounded_at buf needle p ≡ true → has_nul_entry_up_to buf needle b ≡ true
+has_nul_entry_at_true buf needle p b hlt hpat =
+    has_nul_entry_mono buf needle (suc p) b (omega hlt) (grind hpat)
+
+pub has_nul_entry_step_false : (buf needle : List ℕ) (a b : ℕ) → a ≤ b →
+    has_nul_entry_up_to buf needle a ≡ false →
+    ((p : ℕ) → a ≤ p → p < b → nul_bounded_at buf needle p ≡ false) →
+    has_nul_entry_up_to buf needle b ≡ false
+has_nul_entry_step_false _ _ a zero hle ha _ = grind (hle, ha)
+has_nul_entry_step_false buf needle a (suc m) hle ha hnone =
+    let cases : (a ≡ suc m) ⊎ (a ≤ m) = omega in
+    elim cases [
+      inl eq ↦ grind (eq, ha)
+    | inr le ↦
+        let prev : has_nul_entry_up_to buf needle m ≡ false =
+            has_nul_entry_step_false buf needle a m le ha (λ p h1 h2. hnone p h1 (omega h2)) in
+        let at_m : nul_bounded_at buf needle m ≡ false = hnone m le omega in
+        grind (prev, at_m)
+    ]
+
+pub sum_cnt_mono : (d g c : List ℕ) (a b : ℕ) → a ≤ b → sum_cnt d g c a ≤ sum_cnt d g c b
+sum_cnt_mono _ _ _ a zero hle = grind hle
+sum_cnt_mono d g c a (suc m) hle =
+    let cases : (a ≡ suc m) ⊎ (a ≤ m) = omega in
+    elim cases [
+      inl eq ↦ grind eq
+    | inr le ↦ let ih = sum_cnt_mono d g c a m le in omega ih
+    ]
+
+pub sum_sz_mono : (d g s : List ℕ) (a b : ℕ) → a ≤ b → sum_sz d g s a ≤ sum_sz d g s b
+sum_sz_mono _ _ _ a zero hle = grind hle
+sum_sz_mono d g s a (suc m) hle =
+    let cases : (a ≡ suc m) ⊎ (a ≤ m) = omega in
+    elim cases [
+      inl eq ↦ grind eq
+    | inr le ↦ let ih = sum_sz_mono d g s a m le in omega ih
+    ]
+
+pub sum_vis_mono : (d : List ℕ) (a b : ℕ) → a ≤ b → sum_vis d a ≤ sum_vis d b
+sum_vis_mono _ a zero hle = grind hle
+sum_vis_mono d a (suc m) hle =
+    let cases : (a ≡ suc m) ⊎ (a ≤ m) = omega in
+    elim cases [
+      inl eq ↦ grind eq
+    | inr le ↦ let ih = sum_vis_mono d a m le in omega ih
+    ]
+
+pub sum_vis_le : (d : List ℕ) (k : ℕ) → sum_vis d k ≤ k
+sum_vis_le _ zero = omega
+sum_vis_le d (suc m) = let ih = sum_vis_le d m in grind ih
+
+pub sum_cnt_zero_range : (d g c : List ℕ) (a b : ℕ) → a ≤ b →
+    ((j : ℕ) → a ≤ j → j < b → get_or g j 0 ≡ 0) →
+    sum_cnt d g c b ≡ sum_cnt d g c a
+sum_cnt_zero_range _ _ _ a zero hle _ = grind hle
+sum_cnt_zero_range d g c a (suc m) hle hz =
+    let cases : (a ≡ suc m) ⊎ (a ≤ m) = omega in
+    elim cases [
+      inl eq ↦ grind eq
+    | inr le ↦
+        let ih = sum_cnt_zero_range d g c a m le (λ j h1 h2. hz j h1 (omega h2)) in
+        let hm = hz m le omega in
+        grind (ih, hm)
+    ]
+
+pub sum_sz_zero_range : (d g s : List ℕ) (a b : ℕ) → a ≤ b →
+    ((j : ℕ) → a ≤ j → j < b → get_or g j 0 ≡ 0) →
+    sum_sz d g s b ≡ sum_sz d g s a
+sum_sz_zero_range _ _ _ a zero hle _ = grind hle
+sum_sz_zero_range d g s a (suc m) hle hz =
+    let cases : (a ≡ suc m) ⊎ (a ≤ m) = omega in
+    elim cases [
+      inl eq ↦ grind eq
+    | inr le ↦
+        let ih = sum_sz_zero_range d g s a m le (λ j h1 h2. hz j h1 (omega h2)) in
+        let hm = hz m le omega in
+        grind (ih, hm)
+    ]
+
+pub ruleset default_tactic = (with_elements, auto)
+
+pub env_contains_opt-returns-then-n-m {𝓁} : env_contains_opt-returns-then-n-m-goal {𝓁}
+env_contains_opt-returns-then-n-m known =
+    let buf = known.args.buf.now in
+    let needle = known.args.needle.now in
+    let hnone : (p : ℕ) → 0 ≤ p → p < length buf + 1 → nul_bounded_at buf needle p ≡ false =
+        λ p _ _. grind (known.len-m.ensures.value, known.len-n.ensures.value, known.if-n-m.is) in
+    let hf = has_nul_entry_step_false buf needle 0 (length buf + 1) omega (grind) hnone in
+    grind hf
+
+pub env_contains_opt-returns-then-match_bytes {𝓁} : env_contains_opt-returns-then-match_bytes-goal {𝓁}
+env_contains_opt-returns-then-match_bytes known =
+    let buf = known.args.buf.now in
+    let needle = known.args.needle.now in
+    let pos = known.loop-pos.pos in
+    let inv = known.loop-pos.invariant in
+    let hleft : (eqb pos 0 || eqb (get_or buf (pos - 1) 1) 0) ≡ true =
+        elim known.after-if-pos-eq0.branch [
+          inr w ↦ absurd (grind (w.left_ok-is, known.if-left_ok.is))
+        | inl w ↦
+            elim w.after-if-pos-eq0-then-buf-first.branch [
+              inl w0 ↦ grind w0.if-pos-eq0.is
+            | inr w1 ↦
+                let hb = get_elem?-eq-get_or buf 1 {n = pos - 1} (omega (inv, known.loop-pos-test.is, known.requires.0, w1.if-pos-eq0.is)) in
+                grind (hb, w1.element-buf-2.is, w1.if-buf-eq0.is)
+            ]
+        ] in
+    let hright : (eqb (pos + length needle) (length buf) || eqb (get_or buf (pos + length needle) 1) 0) ≡ true =
+        elim known.after-if-pos-m.branch [
+          inr w ↦ absurd (grind (w.right_ok-is, known.if-right_ok.is))
+        | inl w ↦
+            elim w.after-if-pos-m-then-buf-first.branch [
+              inl w0 ↦ grind (w0.if-pos-m.is, inv)
+            | inr w1 ↦
+                let hb = get_elem?-eq-get_or buf 1 {n = pos + length needle} (omega (inv, known.loop-pos-test.is, w1.if-pos-m.is)) in
+                grind (hb, w1.element-buf-2.is, w1.if-buf-eq0-else-pos-m.is, inv)
+            ]
+        ] in
+    let hpat : nul_bounded_at buf needle pos ≡ true =
+        grind (hleft, hright, inv, known.loop-pos-test.is, known.if-n-m.is,
+               known.match_bytes.ensures.value, known.if-match_bytes.is) in
+    let ht = has_nul_entry_at_true buf needle pos (length buf + 1) (omega (inv, known.loop-pos-test.is, known.requires.0)) hpat in
+    grind ht
+
+pub env_contains_opt-loop-pos-preserved {𝓁} : env_contains_opt-loop-pos-preserved-goal {𝓁}
+env_contains_opt-loop-pos-preserved known =
+    let buf = known.args.buf.now in
+    let needle = known.args.needle.now in
+    let pos = known.loop-pos.pos in
+    let inv = known.loop-pos.invariant in
+    let hpat_false : nul_bounded_at buf needle pos ≡ false =
+        elim known.if-buf-first.branch [
+          inr w ↦
+            let hb = get_elem?-eq-get_or buf 0 {n = pos} (omega (inv, known.loop-pos-test.is, known.requires.0)) in
+            let hn = get_elem?-eq-get_or needle 0 {n = 0} (omega known.requires.0) in
+            let hneq : get_or buf (pos + 0) 0 ≢ get_or needle 0 0 =
+                grind (hb, hn, known.element-buf.is, known.element-needle.is, w.if-buf-first.is) in
+            let hf = slice_eq_len_mismatch buf needle pos 0 (length needle) (omega known.requires.0) hneq in
+            grind hf
+        | inl w ↦
+            elim w.not-then-left_ok.branch [
+              inl wleft ↦
+                elim w.after-if-pos-eq0.branch [
+                  inl w0 ↦ absurd (grind (w0.left_ok-is, wleft.if-left_ok.is))
+                | inr w1 ↦
+                    let hb = get_elem?-eq-get_or buf 1 {n = pos - 1} (omega (inv, known.loop-pos-test.is, known.requires.0, w1.if-pos-eq0.is)) in
+                    grind (hb, w1.if-pos-eq0.is, w1.element-buf-2.is, w1.if-buf-eq0.is)
+                ]
+            | inr (inl wright) ↦
+                elim w.after-if-pos-m.branch [
+                  inl w0 ↦ absurd (grind (w0.right_ok-is, wright.if-right_ok.is))
+                | inr w1 ↦
+                    let hb = get_elem?-eq-get_or buf 1 {n = pos + length needle} (omega (inv, known.loop-pos-test.is, w1.if-pos-m.is)) in
+                    grind (hb, w1.if-pos-m.is, w1.element-buf-2.is, w1.if-buf-eq0-else-pos-m.is, inv)
+                ]
+            | inr (inr wmatch) ↦
+                grind (wmatch.match_bytes.ensures.value, wmatch.if-match_bytes.is)
+            ]
+        ] in
+    ( omega (known.loop-pos-test.is, known.pos.is)
+    , inv.1
+    , inv.2
+    , inv.3
+    , grind (inv.4, hpat_false, known.pos.is)
+    )
+
+pub env_contains_opt-returns {𝓁} : env_contains_opt-returns-goal {𝓁}
+env_contains_opt-returns known =
+    let buf = known.args.buf.now in
+    let needle = known.args.needle.now in
+    let pos = known.loop-pos.pos in
+    let inv = known.loop-pos.invariant in
+    let hnone : (p : ℕ) → pos ≤ p → p < length buf + 1 → nul_bounded_at buf needle p ≡ false =
+        λ p h1 _. grind (h1, inv, known.loop-pos-test.is, known.if-n-m.is) in
+    let hf = has_nul_entry_step_false buf needle pos (length buf + 1) (omega (inv, known.requires.0, known.if-n-m.is)) inv.4 hnone in
+    grind hf
+
+pub pack_scan_opt-overflow_add-vis {𝓁} : pack_scan_opt-overflow_add-vis-goal {𝓁}
+pack_scan_opt-overflow_add-vis known =
+    let hle = sum_vis_le known.args.depth.now known.loop-i.i in
+    grind (hle, known.loop-i.invariant, known.loop-i-test.is, known.ranges.n)
+
+pub pack_scan_opt-overflow_add-cnt {𝓁} : pack_scan_opt-overflow_add-cnt-goal {𝓁}
+pack_scan_opt-overflow_add-cnt known =
+    let i = known.loop-i.i in
+    let hm = sum_cnt_mono known.args.depth.now known.args.is_git.now known.args.pcnt.now (suc i) known.args.n (omega known.loop-i-test.is) in
+    let hd = get_elem?-eq-get_or known.args.depth.now 99 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hg = get_elem?-eq-get_or known.args.is_git.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hp = get_elem?-eq-get_or known.args.pcnt.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    grind (hm, hd, hg, hp, known.element-depth.is, known.element-is_git.is, known.element-pcnt.is,
+           known.loop-i.invariant, known.if-depth-le4.is, known.if-is_git-ne0.is, known.requires)
+
+pub pack_scan_opt-overflow_add-sz {𝓁} : pack_scan_opt-overflow_add-sz-goal {𝓁}
+pack_scan_opt-overflow_add-sz known =
+    let i = known.loop-i.i in
+    let hm = sum_sz_mono known.args.depth.now known.args.is_git.now known.args.psz.now (suc i) known.args.n (omega known.loop-i-test.is) in
+    let hd = get_elem?-eq-get_or known.args.depth.now 99 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hg = get_elem?-eq-get_or known.args.is_git.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    let hp = get_elem?-eq-get_or known.args.psz.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
+    grind (hm, hd, hg, hp, known.element-depth.is, known.element-is_git.is, known.element-psz.is,
+           known.loop-i.invariant, known.if-depth-le4.is, known.if-is_git-ne0.is, known.requires)
+
+pub pack_scan_opt-loop-i-preserved {𝓁} : pack_scan_opt-loop-i-preserved-goal {𝓁}
+pack_scan_opt-loop-i-preserved known =
+    let depth = known.args.depth.now in
+    let is_git = known.args.is_git.now in
+    let pcnt = known.args.pcnt.now in
+    let psz = known.args.psz.now in
+    let sub_end = known.args.sub_end.now in
+    let n = known.args.n in
+    let i = known.loop-i.i in
+    let inv = known.loop-i.invariant in
+    let hi_lt : i < n = known.loop-i-test.is in
+    let hd = get_elem?-eq-get_or depth 99 {n = i} (omega (known.requires, hi_lt)) in
+    elim known.if-depth-le4.branch [
+      inr w ↦
+        ( omega (hi_lt, w.i.is, w.i-is)
+        , grind (hd, known.element-depth.is, w.if-depth-le4.is, w.i.is, w.i-is, w.cnt-is, inv)
+        , grind (hd, known.element-depth.is, w.if-depth-le4.is, w.i.is, w.i-is, w.sz-is, inv)
+        , grind (hd, known.element-depth.is, w.if-depth-le4.is, w.i.is, w.i-is, w.vis-is, inv)
+        )
+    | inl w ↦
+        let hg = get_elem?-eq-get_or is_git 0 {n = i} (omega (known.requires, hi_lt)) in
+        elim w.if-is_git-ne0.branch [
+          inr wg ↦
+            ( omega (hi_lt, wg.i.is, wg.i-is, w.i-is)
+            , grind (hd, hg, known.element-depth.is, w.if-depth-le4.is, w.element-is_git.is, wg.if-is_git-ne0.is, wg.i.is, wg.i-is, w.i-is, wg.cnt-is, w.cnt-is, inv)
+            , grind (hd, hg, known.element-depth.is, w.if-depth-le4.is, w.element-is_git.is, wg.if-is_git-ne0.is, wg.i.is, wg.i-is, w.i-is, wg.sz-is, w.sz-is, inv)
+            , grind (hd, known.element-depth.is, w.if-depth-le4.is, w.vis.is, w.vis-is, wg.i.is, wg.i-is, w.i-is, inv)
+            )
+        | inl wg ↦
+            let hp = get_elem?-eq-get_or pcnt 0 {n = i} (omega (known.requires, hi_lt)) in
+            let hs = get_elem?-eq-get_or psz 0 {n = i} (omega (known.requires, hi_lt)) in
+            elim wg.if-depth-gt0.branch [
+              inr wd0 ↦
+                ( omega (hi_lt, wd0.i.is, wd0.i-is, wg.i-is, w.i-is)
+                , grind (hd, hg, hp, known.element-depth.is, w.if-depth-le4.is, w.element-is_git.is, wg.if-is_git-ne0.is, wg.element-pcnt.is, wg.cnt.is, wg.cnt-is, w.cnt-is, wd0.i.is, wd0.i-is, wg.i-is, w.i-is, inv)
+                , grind (hd, hg, hs, known.element-depth.is, w.if-depth-le4.is, w.element-is_git.is, wg.if-is_git-ne0.is, wg.element-psz.is, wg.sz.is, wg.sz-is, w.sz-is, wd0.i.is, wd0.i-is, wg.i-is, w.i-is, inv)
+                , grind (hd, known.element-depth.is, w.if-depth-le4.is, w.vis.is, w.vis-is, wd0.i.is, wd0.i-is, wg.i-is, w.i-is, inv)
+                )
+            | inl wd ↦
+                let hsub = get_elem?-eq-get_or sub_end 0 {n = i} (omega (known.requires, hi_lt)) in
+                let hbounds = known.requires.7 i hi_lt in
+                let hi_lt_se : i < wd.element-sub_end.value = grind (hsub, wd.element-sub_end.is, hbounds.0) in
+                let hse_le_n : wd.element-sub_end.value ≤ n = grind (hsub, wd.element-sub_end.is, hbounds.1) in
+                let hdepth_le4 : get_or depth i 99 ≤ 4 = grind (hd, known.element-depth.is, w.if-depth-le4.is) in
+                let hdepth_ge1 : 1 ≤ get_or depth i 99 = grind (hd, known.element-depth.is, wd.if-depth-gt0.is) in
+                let hgit_ne0 : get_or is_git i 0 ≢ 0 = grind (hg, w.element-is_git.is, wg.if-is_git-ne0.is) in
+                let hz : (j : ℕ) → suc i ≤ j → j < wd.element-sub_end.value → get_or is_git j 0 ≡ 0 =
+                    λ j h1 h2.
+                      known.requires.8 i j hi_lt hdepth_le4 hdepth_ge1 hgit_ne0 (omega h1)
+                        (grind (hsub, wd.element-sub_end.is, h2)) in
+                let hcnt_eq = sum_cnt_zero_range depth is_git pcnt (suc i) wd.element-sub_end.value (omega hi_lt_se) hz in
+                let hsz_eq = sum_sz_zero_range depth is_git psz (suc i) wd.element-sub_end.value (omega hi_lt_se) hz in
+                let hvis_mono = sum_vis_mono depth (suc i) wd.element-sub_end.value (omega hi_lt_se) in
+                ( omega (hse_le_n, wd.i-is, wg.i-is, w.i-is)
+                , grind (hcnt_eq, hd, hg, hp, known.element-depth.is, w.if-depth-le4.is, w.element-is_git.is, wg.if-is_git-ne0.is, wg.element-pcnt.is, wg.cnt.is, wg.cnt-is, w.cnt-is, wd.i-is, wg.i-is, w.i-is, inv)
+                , grind (hsz_eq, hd, hg, hs, known.element-depth.is, w.if-depth-le4.is, w.element-is_git.is, wg.if-is_git-ne0.is, wg.element-psz.is, wg.sz.is, wg.sz-is, w.sz-is, wd.i-is, wg.i-is, w.i-is, inv)
+                , grind (hvis_mono, hd, known.element-depth.is, w.if-depth-le4.is, w.vis.is, w.vis-is, wd.i-is, wg.i-is, w.i-is, inv)
+                )
+            ]
+        ]
+    ]

@@ -1,0 +1,85 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for verified `t3os_base` and `t3os_opt` Rattle kernels.
+
+ghost { from native.List use get_or };
+ghost { from Rattle.t3os_base.specs use has_nul_entry, sum_cnt, sum_sz, sum_vis };
+
+#[unsafe(no_mangle)]
+pub extern "C" fn t3os_rattle_env_contains_base(buf: &[u8], needle: &[u8]) -> u32
+    requires {
+        (1 ≤ length needle.now)
+        × ((k : ℕ) → k < length needle.now → get_or needle.now k 1 ≢ 0)
+    }
+{
+    if t3os_base::env_contains_base(buf, needle) { 1 } else { 0 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn t3os_rattle_env_contains_opt(buf: &[u8], needle: &[u8]) -> u32
+    requires {
+        (1 ≤ length needle.now)
+        × ((k : ℕ) → k < length needle.now → get_or needle.now k 1 ≢ 0)
+    }
+{
+    if t3os_opt::env_contains_opt(buf, needle) { 1 } else { 0 }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn t3os_rattle_pack_scan_base(
+    depth: &[u8],
+    is_git: &[u8],
+    pcnt: &[u64],
+    psz: &[u64],
+    n: usize,
+    out: &mut [u64],
+)
+    requires {
+        (n ≤ length depth.now)
+        × (n ≤ length is_git.now)
+        × (n ≤ length pcnt.now)
+        × (n ≤ length psz.now)
+        × (3 ≤ length out.old)
+        × (sum_cnt depth.now is_git.now pcnt.now n < 2 ^ 64)
+        × (sum_sz depth.now is_git.now psz.now n < 2 ^ 64)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    let (cnt, sz, vis) = t3os_base::pack_scan_base(depth, is_git, pcnt, psz, n);
+    out[0] = cnt;
+    out[1] = sz;
+    out[2] = vis as u64;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn t3os_rattle_pack_scan_opt(
+    depth: &[u8],
+    is_git: &[u8],
+    pcnt: &[u64],
+    psz: &[u64],
+    sub_end: &[usize],
+    n: usize,
+    out: &mut [u64],
+)
+    requires {
+        (n ≤ length depth.now)
+        × (n ≤ length is_git.now)
+        × (n ≤ length pcnt.now)
+        × (n ≤ length psz.now)
+        × (n ≤ length sub_end.now)
+        × (3 ≤ length out.old)
+        × (sum_cnt depth.now is_git.now pcnt.now n < 2 ^ 64)
+        × (sum_sz depth.now is_git.now psz.now n < 2 ^ 64)
+        × ((i : ℕ) → i < n → (i < get_or sub_end.now i 0) × (get_or sub_end.now i 0 ≤ n))
+        × ((i : ℕ) → (j : ℕ) → i < n → get_or depth.now i 99 ≤ 4 → 1 ≤ get_or depth.now i 99 →
+            get_or is_git.now i 0 ≢ 0 → i < j → j < get_or sub_end.now i 0 →
+            get_or is_git.now j 0 ≡ 0)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    let (cnt, sz, vis) = t3os_opt::pack_scan_opt(depth, is_git, pcnt, psz, sub_end, n);
+    out[0] = cnt;
+    out[1] = sz;
+    out[2] = vis as u64;
+}
