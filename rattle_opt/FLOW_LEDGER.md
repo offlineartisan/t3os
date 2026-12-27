@@ -115,3 +115,40 @@ All benchmarks pinned to CPU 0 (`taskset -c 0`), 20 interleaved rounds alternati
 - **Test-first RED on `07aedfb`:** `GitHubSetupTests.test_existing_signing_key_is_not_readded_under_pipefail` failed RED (`1 != 0`) before the fix and passed GREEN after.
 - **Tests:** 2/2 `GitHubSetupTests` on Python 3.14 and Python 3.9 `OK`, ShellCheck 0.12.0 on `stick/github.sh` `0` warnings, `private-check: ok`.
 - **Combined series validation (`07aedfb` + PR 4 + PR 5):** 226/226 tests `OK`, `private-check: ok`, 0 conflicts.
+
+## 6. Wave 3 — Performance Floor (Base `d40d76f`, `v0.0.8`, 2026-12-26)
+
+### Policy & Slot Check (`rattlecage-pr` §1)
+- **Open PRs by `offlineartisan` on `pingdotgg/t3os`:** 1 (`#183`, `fix/doctor-git-tmp-packs-scandir`). 3-PR limit allows 2 new PRs (total = 3 open PRs).
+- **Overlapping open PRs checked (all 11 open PRs `#183`..`#205`):** `#201` touches non-ASCII typing in `desktop_mcp.py` (`type_with_spare_keys`); neither PR 6 nor PR 7 overlaps `#201` or `#183`.
+- **Effective license:** MIT (repo root + all touched files). `rattle-opt` published on `offlineartisan/t3os`.
+- **AI policy:** Gemini 4 Neon is explicitly accepted under `CONTRIBUTING.md` -> `pingdotgg/t3code/CONTRIBUTING.md#models`.
+
+### Rattle Proof Extension (`9a4f14c` on `rattle-opt`)
+- Added `t3os_base::mcp_eager_init_base` & `t3os_opt::mcp_lazy_init_opt` (`#![total]`, `0` axioms): proves `loaded == has_tool_call(ops, n)`, `inits == has_tool_call(ops, n)` (0 tool-runtime loads on any idle session prefix, at most 1 initialization across any active session), and `handled == n`.
+- Added `t3os_base::bgrx_to_rgb_base`, `t3os_opt::bgrx_png_sub_opt`, & `t3os_opt::bgrx_png_sub_roundtrip_opt` (`#![total]`, `0` axioms): proves single-pass BGRX32 → PNG Sub-filtered RGB24 scanline encoding matches `png_sub_byte` on every pixel & channel and reconstructs `bgrx_rgb_byte` bit-for-bit losslessly under mod-256 PNG Sub decoding.
+- Exported all 10 symbols in `libt3os_rattle.so` (`0` `ud2` traps across all 10 exported symbols).
+- Direct Python `ctypes` FFI parity (`py_harness/test_rattle_ffi.py`): `env_contains=10996`, `pack_scan=2000`, `pack_scan_depth4=2000`, `mcp_lazy_init=2000`, `bgrx_png_sub=500` (`0` mismatches in `540.6 ms`).
+- Planted-bug verification on Rattle proofs (4/4 rejected by `bazel build //opt:t3os_opt`): trigger `mcp_lazy_init_opt` on `op==2`, drop `loaded==0` guard, swap R/B in `bgrx_png_sub_opt`, drop `prev_r` update.
+- `dup_scan.py --min 2 --extra .`: `0` duplicates against `$RATTLE_DSP`.
+
+### PR 6 — `fix/desktop-mcp-lazy-imports` (`c14501e`, `stick/root/usr/local/lib/t3os/desktop_mcp.py`, `tests/test_desktop_mcp.py`)
+- Directly continues `#202` (`90d8fce`) to the stdlib idle floor (`json`, `os`, `sys` only at startup), deferring `base64`, `re`, `socket`, `stat`, `subprocess`, `threading`, and `time` until first tool use, and materializing `_LazyLock` instances on the main thread before spawning the first `tools/call` worker thread.
+- **Planted-bug verification (5/5 caught RED):** re-add top-level `subprocess`, `socket`, `threading`, `base64`; drop `base64` import inside `content()`.
+- **Pinned CPU-0 benchmarks (`os.sched_setaffinity(0, {0})`, AMD Ryzen 9 7900X3D, Linux 7.3.6, Python 3.14.10, 20 interleaved servers vs `d40d76f`):**
+  - Byte-for-byte identical `initialize` and `tools/list` replies (all 12 tools).
+  - Idle private memory (`smaps_rollup` `Private_Clean + Private_Dirty`): `7,148 KiB` (IQR `0`) → **`5,900 KiB`** (IQR `0`), saving **`1,248 KiB` (`1.22 MiB` / `17.5%`) per idle agent** on top of `#202`.
+  - Idle PSS: `7,404 KiB` → **`6,136 KiB`** (saving `1,268 KiB`).
+  - Time to `tools/list`: `32.64 ms` (IQR `4.43 ms`) → **`24.74 ms`** (IQR `4.89 ms`), **`1.32×` faster**.
+  - Active call (`wait(0)`, 10 rounds): `33.86 ms → 25.55 ms`, private `7,204 → 6,196 KiB`.
+- **Tests:** 237/237 Python 3.14 `OK`, `private-check: ok`.
+
+### PR 7 — `fix/desktop-mcp-direct-screenshot` (`007f1d5`, `stick/root/usr/local/lib/t3os/capture_screen.py`, `stick/root/usr/local/lib/t3os/desktop_mcp.py`, `stick/desktop.sh`, `tests/test_desktop_mcp.py`)
+- Directly continues `#182` (`c868558`) to the X11+libpng floor by capturing the root window via `libX11.so.6` (`XGetImage`) and streaming lossless 8-bit RGB PNG with `PNG_FILTER_SUB` + zlib level 1 via `libpng16.so.16` in an isolated subprocess (`python3 -IS capture_screen.py`), with automatic `os.execvp("import", ...)` fallback if `libX11`/`libpng16` or a 32-bit little-endian BGRX visual is unavailable.
+- **Planted-bug verification (5/5 caught RED):** drop `png_set_bgr`, corrupt `PNG_FILLER_AFTER` to `0`, drop `red_mask` check, drop `bytes_per_line` check, drop `fallback()` on `OSError`.
+- **Default-config benchmarks (AMD Ryzen 9 7900X3D, Linux 7.3.6, Python 3.14.10, `Xvfb -noreset 1440x900x24`, ImageMagick 7.1.2, 20 interleaved single-shot rounds + 6 interleaved 8-concurrent rounds vs `d40d76f`):**
+  - Empty desktop (`desktop.png`): wall `62.46` (IQR `3.42`) → **`25.24 ms`** (IQR `2.71`, **2.47×**); CPU `87.59` → **`24.73 ms`** (**3.54× less CPU**); 8 concurrent `179.6` → **`43.9 ms`** (**4.10×**); PNG `42.9 → 44.4 KiB` (+3.4%); pixel diff `AE = 0`.
+  - UI + graphics: wall `82.00` (IQR `2.22`) → **`44.52 ms`** (IQR `1.12`, **1.84×**); CPU `106.69` → **`43.93 ms`** (**2.43× less CPU**); 8 concurrent `204.4` → **`67.0 ms`** (**3.05×**); PNG `1,081.6 → 1,153.0 KiB` (+6.6%); pixel diff `AE = 0`.
+  - Full-screen photo (`plasma:fractal`): wall `120.07` (IQR `6.67`) → **`70.90 ms`** (IQR `7.35`, **1.69×**); CPU `147.52` → **`68.88 ms`** (**2.14× less CPU**); 8 concurrent `262.2` → **`103.3 ms`** (**2.54×**); PNG `2,521.8 → 2,591.1 KiB` (+2.7%); pixel diff `AE = 0`.
+- **Tests:** 239/239 Python 3.14 `OK`, ShellCheck 0.12.0 on `stick/desktop.sh` `0` warnings, `private-check: ok`.
+- **Combined 3-PR series validation (`d40d76f` + `#183` + PR 6 + PR 7):** 0 conflicts (octopus merge), 242/242 Python 3.14 `OK`, 62 tests (`22` skipped) Python 3.9 `OK`, `private-check: ok`.
