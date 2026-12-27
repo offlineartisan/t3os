@@ -8,7 +8,7 @@
 //!    discovered Git repositories (models pruned traversal in `bin/t3os-doctor`).
 
 ghost { from native.List use get_or };
-ghost { from Rattle.t3os_base.specs use has_nul_entry, sum_cnt, sum_readdir_opt, sum_sz, sum_vis };
+ghost { from Rattle.t3os_base.specs use bgrx_rgb_byte, has_nul_entry, has_tool_call, png_sub_byte, sum_cnt, sum_readdir_opt, sum_sz, sum_vis };
 
 /// Zero-copy NUL-delimited scanner with first-byte + boundary pre-filter.
 #[total]
@@ -145,6 +145,107 @@ pub fn pack_scan_depth4_opt(
     (cnt, sz, readdirs)
 }
 
+/// Lazy desktop MCP runtime initialization: defers tool-only modules until the first
+/// `tools/call` (`op == 3`). Proved to load 0 times on any idle prefix (`initialize`,
+/// `tools/list`, `ping`), initialize at most once on any active session, and handle
+/// every request identically to `mcp_eager_init_base`.
+#[total]
+pub fn mcp_lazy_init_opt(ops: &[u8], n: usize) -> (u8, usize, usize)
+    requires { n ≤ length ops.now }
+    ensures {
+        (result.0 ≡ has_tool_call ops.now n)
+        × (result.1 ≡ has_tool_call ops.now n)
+        × (result.2 ≡ n)
+    }
+{
+    let mut loaded: u8 = 0;
+    let mut inits: usize = 0;
+    let mut i: usize = 0;
+    let mut handled: usize = 0;
+    while i < n {
+        if ops[i] == 3 && loaded == 0 {
+            loaded = 1;
+            inits += 1;
+        }
+        handled += 1;
+        i += 1;
+    }
+    (loaded, inits, handled)
+}
+
+/// Fused single-pass BGRX32 -> PNG Sub-filtered RGB24 scanline encoder (RFC 2083 §6.2).
+/// Drops the 4th filler byte and applies mod-256 horizontal differencing in one pass.
+#[total]
+pub fn bgrx_png_sub_opt(bgrx: &[u8], sub: &mut [u8], width: usize)
+    requires {
+        (4 * width ≤ length bgrx.now)
+        × (3 * width ≤ length sub.old)
+    }
+    ensures {
+        (length sub.new ≡ length sub.old)
+        × ((x : ℕ) → (c : ℕ) → x < width → c < 3 →
+            get_or sub.new (3 * x + c) 0 ≡ png_sub_byte bgrx.now x c)
+        × ((x : ℕ) → (c : ℕ) → x < width → c < 3 →
+            bgrx_rgb_byte bgrx.now x c < 256)
+    }
+{
+    let mut prev_r: u8 = 0;
+    let mut prev_g: u8 = 0;
+    let mut prev_b: u8 = 0;
+    let mut x: usize = 0;
+    while x < width {
+        let src = 4 * x;
+        let dst = 3 * x;
+        let r = bgrx[src + 2];
+        let g = bgrx[src + 1];
+        let b = bgrx[src];
+        sub[dst] = r.wrapping_sub(prev_r);
+        sub[dst + 1] = g.wrapping_sub(prev_g);
+        sub[dst + 2] = b.wrapping_sub(prev_b);
+        prev_r = r;
+        prev_g = g;
+        prev_b = b;
+        x += 1;
+    }
+}
+
+/// Proves exact lossless round-trip invertibility of `bgrx_png_sub_opt`:
+/// decoding `sub` with PNG Sub reconstruction (`wrapping_add`) reproduces
+/// `bgrx_to_rgb_base(bgrx)` bit-for-bit on every pixel and channel.
+#[total]
+pub fn bgrx_png_sub_roundtrip_opt(bgrx: &[u8], sub: &mut [u8], rgb: &mut [u8], width: usize)
+    requires {
+        (4 * width ≤ length bgrx.now)
+        × (3 * width ≤ length sub.old)
+        × (3 * width ≤ length rgb.old)
+    }
+    ensures {
+        (length sub.new ≡ length sub.old)
+        × (length rgb.new ≡ length rgb.old)
+        × ((x : ℕ) → (c : ℕ) → x < width → c < 3 →
+            get_or rgb.new (3 * x + c) 0 ≡ bgrx_rgb_byte bgrx.now x c)
+    }
+{
+    bgrx_png_sub_opt(bgrx, sub, width);
+    let mut prev_r: u8 = 0;
+    let mut prev_g: u8 = 0;
+    let mut prev_b: u8 = 0;
+    let mut x: usize = 0;
+    while x < width {
+        let dst = 3 * x;
+        let r = prev_r.wrapping_add(sub[dst]);
+        let g = prev_g.wrapping_add(sub[dst + 1]);
+        let b = prev_b.wrapping_add(sub[dst + 2]);
+        rgb[dst] = r;
+        rgb[dst + 1] = g;
+        rgb[dst + 2] = b;
+        prev_r = r;
+        prev_g = g;
+        prev_b = b;
+        x += 1;
+    }
+}
+
 #[test]
 fn test_t3os_opt_kernels()
     panics_only_if { ⊤ }
@@ -173,4 +274,33 @@ fn test_t3os_opt_kernels()
     assert_eq!(cnt2, 5);
     assert_eq!(sz2, 1700);
     assert_eq!(rd2, 4);
+
+    let idle_ops: [u8; 3] = [0, 1, 2];
+    let (l0, i0, h0) = mcp_lazy_init_opt(&idle_ops, 3);
+    assert_eq!(l0, 0);
+    assert_eq!(i0, 0);
+    assert_eq!(h0, 3);
+
+    let active_ops: [u8; 5] = [0, 1, 3, 2, 3];
+    let (l1, i1, h1) = mcp_lazy_init_opt(&active_ops, 5);
+    assert_eq!(l1, 1);
+    assert_eq!(i1, 1);
+    assert_eq!(h1, 5);
+
+    let bgrx: [u8; 8] = [10, 200, 30, 255, 250, 10, 20, 0];
+    let mut sub: [u8; 6] = [0, 0, 0, 0, 0, 0];
+    let mut rgb: [u8; 6] = [0, 0, 0, 0, 0, 0];
+    bgrx_png_sub_roundtrip_opt(&bgrx, &mut sub, &mut rgb, 2);
+    assert_eq!(sub[0], 30);
+    assert_eq!(sub[1], 200);
+    assert_eq!(sub[2], 10);
+    assert_eq!(sub[3], 246);
+    assert_eq!(sub[4], 66);
+    assert_eq!(sub[5], 240);
+    assert_eq!(rgb[0], 30);
+    assert_eq!(rgb[1], 200);
+    assert_eq!(rgb[2], 10);
+    assert_eq!(rgb[3], 20);
+    assert_eq!(rgb[4], 10);
+    assert_eq!(rgb[5], 250);
 }

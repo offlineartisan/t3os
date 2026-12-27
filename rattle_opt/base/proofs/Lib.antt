@@ -4,6 +4,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Prim.Native.Nat use suc, zero
 from Rattle.core.specs.Lemmas.Auto use auto, with_elements
 from Rattle.t3os_base.crate.needs use
+    bgrx_to_rgb_base-loop-x-preserved-goal,
     env_contains_base-loop-i-preserved-goal,
     env_contains_base-returns-goal,
     env_contains_base-returns-then-match_bytes-2-goal,
@@ -13,11 +14,11 @@ from Rattle.t3os_base.crate.needs use
     pack_scan_base-overflow_add-sz-goal,
     pack_scan_base-overflow_add-vis-goal
 from Rattle.t3os_base.specs use
-    has_nul_entry, has_nul_entry_up_to, node_cnt, node_sz, node_vis, nul_bounded_at, slice_eq_len,
+    bgrx_rgb_byte, has_nul_entry, has_nul_entry_up_to, node_cnt, node_sz, node_vis, nul_bounded_at, slice_eq_len,
     sum_cnt, sum_sz, sum_vis
 from RattleGenerated.Prelude use
-    Bool, List, eqb, false, inl, inr, leb, length, true, ℕ, ◌&&◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
-from native.List use get_elem?-eq-get_or, get_or, get_or_irrel
+    Bool, List, eqb, false, inl, inr, leb, length, true, ℕ, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+from native.List use get_elem?-eq-get_or, get_or, get_or-set-ne, get_or-set_same, get_or_irrel, length-set, set
 
 pub slice_eq_len_false : (buf needle : List ℕ) (pos k n : ℕ) → k ≤ n → slice_eq_len buf needle pos k ≡ false → slice_eq_len buf needle pos n ≡ false
 slice_eq_len_false _ _ _ zero zero _ hfalse = grind hfalse
@@ -273,3 +274,58 @@ pack_scan_base-overflow_add-sz known =
     let hp = get_elem?-eq-get_or known.args.psz.now 0 {n = i} (omega (known.requires, known.loop-i-test.is)) in
     grind (hm, hd, hg, hp, known.element-depth.is, known.element-is_git.is, known.element-psz.is,
            known.loop-i.invariant, known.if-depth-le4.is, known.if-is_git-ne0.is, known.requires)
+
+pub bgrx_to_rgb_base-loop-x-preserved {𝓁} : bgrx_to_rgb_base-loop-x-preserved-goal {𝓁}
+bgrx_to_rgb_base-loop-x-preserved known =
+    let bgrx = known.args.bgrx.now in
+    let rgb0 = known.loop-x.rgb in
+    let x = known.loop-x.x in
+    let src = known.src.result in
+    let dst = known.dst.result in
+    let r = known.element-bgrx.value in
+    let g = known.element-bgrx-2.value in
+    let b = known.element-bgrx-3.value in
+    let rgb1 = set rgb0 dst r in
+    let rgb2 = set rgb1 (dst + 1) g in
+    let rgb3 = set rgb2 (dst + 2) b in
+    let inv = known.loop-x.invariant in
+    let hlen1 : length rgb1 ≡ length rgb0 = length-set rgb0 dst r in
+    let hlen2 : length rgb2 ≡ length rgb1 = length-set rgb1 (dst + 1) g in
+    let hlen3 : length rgb3 ≡ length rgb2 = length-set rgb2 (dst + 2) b in
+    let hr = get_elem?-eq-get_or bgrx 0 {n = src + 2} (omega (known.requires, known.loop-x-test.is, known.src.is)) in
+    let hg = get_elem?-eq-get_or bgrx 0 {n = src + 1} (omega (known.requires, known.loop-x-test.is, known.src.is)) in
+    let hb = get_elem?-eq-get_or bgrx 0 {n = src} (omega (known.requires, known.loop-x-test.is, known.src.is)) in
+    ( omega (known.loop-x-test.is, known.x.is)
+    , omega (inv.1, hlen1, hlen2, hlen3)
+    , λ k c hk hc.
+        let kcases : (k < x) ⊎ (k ≡ x) = omega (hk, known.x.is) in
+        elim kcases [
+          inl hlt ↦
+            let idx = 3 * k + c in
+            let ne2 : dst + 2 ≢ idx = λ e. omega (e, hlt, hc, known.dst.is) in
+            let ne1 : dst + 1 ≢ idx = λ e. omega (e, hlt, hc, known.dst.is) in
+            let ne0 : dst ≢ idx = λ e. omega (e, hlt, hc, known.dst.is) in
+            let s3 = get_or-set-ne rgb2 (dst + 2) idx b 0 ne2 in
+            let s2 = get_or-set-ne rgb1 (dst + 1) idx g 0 ne1 in
+            let s1 = get_or-set-ne rgb0 dst idx r 0 ne0 in
+            grind (s3, s2, s1, inv.2 k c hlt hc)
+        | inr heq ↦
+            let c0 : (c ≡ 0) ⊎ ((c ≡ 1) ⊎ (c ≡ 2)) = omega hc in
+            elim c0 [
+              inl hc0 ↦
+                let idx = 3 * k + c in
+                let s3 = get_or-set-ne rgb2 (dst + 2) idx b 0 (λ e. omega (e, heq, hc0, known.dst.is)) in
+                let s2 = get_or-set-ne rgb1 (dst + 1) idx g 0 (λ e. omega (e, heq, hc0, known.dst.is)) in
+                let s1 = get_or-set_same rgb0 dst r 0 (omega (inv.1, known.loop-x-test.is, known.dst.is)) in
+                grind (s3, s2, s1, hr, known.element-bgrx.is, known.src.is, known.dst.is, heq, hc0)
+            | inr (inl hc1) ↦
+                let idx = 3 * k + c in
+                let s3 = get_or-set-ne rgb2 (dst + 2) idx b 0 (λ e. omega (e, heq, hc1, known.dst.is)) in
+                let s2 = get_or-set_same rgb1 (dst + 1) g 0 (omega (inv.1, hlen1, known.loop-x-test.is, known.dst.is)) in
+                grind (s3, s2, hg, known.element-bgrx-2.is, known.src.is, known.dst.is, heq, hc1)
+            | inr (inr hc2) ↦
+                let s3 = get_or-set_same rgb2 (dst + 2) b 0 (omega (inv.1, hlen1, hlen2, known.loop-x-test.is, known.dst.is)) in
+                grind (s3, hb, known.element-bgrx-3.is, known.src.is, known.dst.is, heq, hc2)
+            ]
+        ]
+    )

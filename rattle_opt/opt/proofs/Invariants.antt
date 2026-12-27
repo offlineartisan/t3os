@@ -1,9 +1,13 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Rattle.t3os_base.specs use has_nul_entry_up_to, sum_cnt, sum_readdir_opt, sum_sz, sum_vis
-from Rattle.t3os_opt.crate.given use env_contains_opt-given, pack_scan_depth4_opt-given, pack_scan_opt-given
-from RattleGenerated.Prelude use false, length, ◌+◌, ◌-◌, ◌≡◌, ◌≤◌
+from Rattle.t3os_base.specs use
+    bgrx_rgb_byte, has_nul_entry_up_to, has_tool_call, png_sub_byte, sum_cnt, sum_readdir_opt, sum_sz, sum_vis
+from Rattle.t3os_opt.crate.given use
+    bgrx_png_sub_opt-given, bgrx_png_sub_roundtrip_opt-given, env_contains_opt-given,
+    mcp_lazy_init_opt-given, pack_scan_depth4_opt-given, pack_scan_opt-given
+from RattleGenerated.Prelude use cond, eqb, false, length, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_or
 
 abbrev pub env_contains_opt {𝓁} : env_contains_opt-given {𝓁, _}
 env_contains_opt = record {
@@ -35,4 +39,43 @@ pack_scan_depth4_opt = record {
     × (now.readdirs ≡ sum_readdir_opt now.depth.now now.i)
     × (now.readdirs ≤ sum_vis now.depth.now now.i);
   loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub mcp_lazy_init_opt {𝓁} : mcp_lazy_init_opt-given {𝓁, _}
+mcp_lazy_init_opt = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (now.loaded ≡ has_tool_call now.ops.now now.i)
+    × (now.inits ≡ has_tool_call now.ops.now now.i)
+    × (now.handled ≡ now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub bgrx_png_sub_opt {𝓁} : bgrx_png_sub_opt-given {𝓁, _}
+bgrx_png_sub_opt = record {
+  loop-x = λ now.
+    (now.x ≤ now.width)
+    × (3 * now.width ≤ length now.sub.old)
+    × (now.prev_r ≡ cond (eqb now.x 0) 0 (bgrx_rgb_byte now.bgrx.now (now.x - 1) 0))
+    × (now.prev_g ≡ cond (eqb now.x 0) 0 (bgrx_rgb_byte now.bgrx.now (now.x - 1) 1))
+    × (now.prev_b ≡ cond (eqb now.x 0) 0 (bgrx_rgb_byte now.bgrx.now (now.x - 1) 2))
+    × ((k : ℕ) → (c : ℕ) → k < now.x → c < 3 →
+        get_or now.sub.old (3 * k + c) 0 ≡ png_sub_byte now.bgrx.now k c)
+    × ((k : ℕ) → (c : ℕ) → k < now.x → c < 3 →
+        bgrx_rgb_byte now.bgrx.now k c < 256);
+  loop-x-measure = λ now. now.width - now.x;
+}
+
+abbrev pub bgrx_png_sub_roundtrip_opt {𝓁} : bgrx_png_sub_roundtrip_opt-given {𝓁, _}
+bgrx_png_sub_roundtrip_opt = record {
+  loop-x = λ now.
+    (now.x ≤ now.width)
+    × (3 * now.width ≤ length now.sub.old)
+    × (3 * now.width ≤ length now.rgb.old)
+    × (now.prev_r ≡ cond (eqb now.x 0) 0 (bgrx_rgb_byte now.bgrx.now (now.x - 1) 0))
+    × (now.prev_g ≡ cond (eqb now.x 0) 0 (bgrx_rgb_byte now.bgrx.now (now.x - 1) 1))
+    × (now.prev_b ≡ cond (eqb now.x 0) 0 (bgrx_rgb_byte now.bgrx.now (now.x - 1) 2))
+    × ((k : ℕ) → (c : ℕ) → k < now.x → c < 3 →
+        get_or now.rgb.old (3 * k + c) 0 ≡ bgrx_rgb_byte now.bgrx.now k c);
+  loop-x-measure = λ now. now.width - now.x;
 }

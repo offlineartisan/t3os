@@ -1,6 +1,6 @@
 from Prim.Native.Nat use suc, zero
 from RattleGenerated.Prelude use
-    Bool, List, cond, eqb, false, leb, length, not, true, ℕ, ◌&&◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≤◌, ◌≢◌
+    Bool, List, cond, eqb, false, leb, length, not, true, ℕ, ◌%◌, ◌&&◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌≤◌, ◌≢◌
 from native.List use get_or
 
 -- 1. NUL-delimited /proc/<pid>/environ token matching specification
@@ -62,3 +62,24 @@ node_readdir_opt depth i = cond (leb (get_or depth i 99) 3) 1 0
 abbrev pub sum_readdir_opt : List ℕ → ℕ → ℕ
 sum_readdir_opt _ zero = 0
 sum_readdir_opt depth (suc k) = sum_readdir_opt depth k + node_readdir_opt depth k
+
+-- 3. Desktop MCP lazy-initialization state machine specification
+-- ops encoding: 0=initialize, 1=tools/list, 2=ping, 3=tools/call, >=4=unknown
+
+abbrev pub has_tool_call : List ℕ → ℕ → ℕ
+has_tool_call _ zero = 0
+has_tool_call ops (suc k) =
+    cond (eqb (get_or ops k 0) 3) 1 (has_tool_call ops k)
+
+-- 4. BGRX32 -> RGB24 unpack & PNG Sub filter (RFC 2083 §6.2) specification
+
+abbrev pub bgrx_rgb_byte : List ℕ → ℕ → ℕ → ℕ
+bgrx_rgb_byte bgrx x c =
+    cond (eqb c 0) (get_or bgrx (4 * x + 2) 0)
+         (cond (eqb c 1) (get_or bgrx (4 * x + 1) 0)
+               (get_or bgrx (4 * x) 0))
+
+abbrev pub png_sub_byte : List ℕ → ℕ → ℕ → ℕ
+png_sub_byte bgrx zero c = bgrx_rgb_byte bgrx 0 c
+png_sub_byte bgrx (suc x) c =
+    (bgrx_rgb_byte bgrx (suc x) c + 256 - bgrx_rgb_byte bgrx x c) % 256

@@ -109,3 +109,73 @@ pub extern "C" fn t3os_rattle_pack_scan_depth4_opt(
     out[1] = sz;
     out[2] = readdirs as u64;
 }
+
+#[unsafe(no_mangle)]
+pub extern "C" fn t3os_rattle_mcp_eager_init_base(ops: &[u8], n: usize, out: &mut [u64])
+    requires {
+        (n ≤ length ops.now)
+        × (3 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    let (loaded, inits, handled) = t3os_base::mcp_eager_init_base(ops, n);
+    out[0] = loaded as u64;
+    out[1] = inits as u64;
+    out[2] = handled as u64;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn t3os_rattle_mcp_lazy_init_opt(ops: &[u8], n: usize, out: &mut [u64])
+    requires {
+        (n ≤ length ops.now)
+        × (3 ≤ length out.old)
+    }
+    ensures { length out.new ≡ length out.old }
+{
+    let (loaded, inits, handled) = t3os_opt::mcp_lazy_init_opt(ops, n);
+    out[0] = loaded as u64;
+    out[1] = inits as u64;
+    out[2] = handled as u64;
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn t3os_rattle_bgrx_to_rgb_base(bgrx: &[u8], rgb: &mut [u8], width: usize)
+    requires {
+        (4 * width ≤ length bgrx.now)
+        × (3 * width ≤ length rgb.old)
+    }
+    ensures { length rgb.new ≡ length rgb.old }
+{
+    t3os_base::bgrx_to_rgb_base(bgrx, rgb, width);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn t3os_rattle_bgrx_png_sub_opt(bgrx: &[u8], sub: &mut [u8], width: usize)
+    requires {
+        (4 * width ≤ length bgrx.now)
+        × (3 * width ≤ length sub.old)
+    }
+    ensures { length sub.new ≡ length sub.old }
+{
+    t3os_opt::bgrx_png_sub_opt(bgrx, sub, width);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn t3os_rattle_bgrx_png_sub_roundtrip_opt(
+    bgrx: &[u8],
+    sub: &mut [u8],
+    rgb: &mut [u8],
+    width: usize,
+)
+    requires {
+        (4 * width ≤ length bgrx.now)
+        × (3 * width ≤ length sub.old)
+        × (3 * width ≤ length rgb.old)
+    }
+    ensures {
+        (length sub.new ≡ length sub.old)
+        × (length rgb.new ≡ length rgb.old)
+    }
+{
+    t3os_opt::bgrx_png_sub_roundtrip_opt(bgrx, sub, rgb, width);
+}

@@ -94,6 +94,52 @@ pub fn pack_scan_base(
     (cnt, sz, vis)
 }
 
+/// Eager desktop MCP runtime baseline: loads tool modules at startup regardless of ops.
+#[total]
+pub fn mcp_eager_init_base(ops: &[u8], n: usize) -> (u8, usize, usize)
+    requires { n ≤ length ops.now }
+    ensures {
+        (result.0 ≡ 1)
+        × (result.1 ≡ 1)
+        × (result.2 ≡ n)
+    }
+{
+    let loaded: u8 = 1;
+    let inits: usize = 1;
+    let mut i: usize = 0;
+    let mut handled: usize = 0;
+    while i < n {
+        let _op = ops[i];
+        handled += 1;
+        i += 1;
+    }
+    (loaded, inits, handled)
+}
+
+/// Unpack `width` little-endian BGRX32 X11 pixels into RGB24 bytes.
+#[total]
+pub fn bgrx_to_rgb_base(bgrx: &[u8], rgb: &mut [u8], width: usize)
+    requires {
+        (4 * width ≤ length bgrx.now)
+        × (3 * width ≤ length rgb.old)
+    }
+    ensures {
+        (length rgb.new ≡ length rgb.old)
+        × ((x : ℕ) → (c : ℕ) → x < width → c < 3 →
+            get_or rgb.new (3 * x + c) 0 ≡ specs.bgrx_rgb_byte bgrx.now x c)
+    }
+{
+    let mut x: usize = 0;
+    while x < width {
+        let src = 4 * x;
+        let dst = 3 * x;
+        rgb[dst] = bgrx[src + 2];
+        rgb[dst + 1] = bgrx[src + 1];
+        rgb[dst + 2] = bgrx[src];
+        x += 1;
+    }
+}
+
 #[test]
 fn test_t3os_base_kernels()
     panics_only_if { ⊤ }
@@ -112,4 +158,20 @@ fn test_t3os_base_kernels()
     assert_eq!(cnt, 3);
     assert_eq!(sz, 1500);
     assert_eq!(vis, 4);
+
+    let ops: [u8; 3] = [0, 1, 2];
+    let (loaded, inits, handled) = mcp_eager_init_base(&ops, 3);
+    assert_eq!(loaded, 1);
+    assert_eq!(inits, 1);
+    assert_eq!(handled, 3);
+
+    let bgrx: [u8; 8] = [10, 20, 30, 255, 40, 50, 60, 0];
+    let mut rgb: [u8; 6] = [0, 0, 0, 0, 0, 0];
+    bgrx_to_rgb_base(&bgrx, &mut rgb, 2);
+    assert_eq!(rgb[0], 30);
+    assert_eq!(rgb[1], 20);
+    assert_eq!(rgb[2], 10);
+    assert_eq!(rgb[3], 60);
+    assert_eq!(rgb[4], 50);
+    assert_eq!(rgb[5], 40);
 }

@@ -2,11 +2,13 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Prim.Native.Nat use suc, zero
-from Rattle.t3os_base.crate.given use env_contains_base-given, match_bytes-given, pack_scan_base-given
+from Rattle.t3os_base.crate.given use
+    bgrx_to_rgb_base-given, env_contains_base-given, match_bytes-given, mcp_eager_init_base-given,
+    pack_scan_base-given
 from Rattle.t3os_base.specs use
-    has_nul_entry_up_to, slice_eq_len, sum_cnt, sum_sz, sum_vis
+    bgrx_rgb_byte, has_nul_entry_up_to, slice_eq_len, sum_cnt, sum_sz, sum_vis
 from RattleGenerated.Prelude use
-    eqb, false, length, true, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
+    eqb, false, length, true, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌
 from native.List use get_or
 
 abbrev pub match_bytes {𝓁} : match_bytes-given {𝓁, _}
@@ -39,4 +41,22 @@ pack_scan_base = record {
     × (now.sz ≡ sum_sz now.depth.now now.is_git.now now.psz.now now.i)
     × (now.vis ≡ sum_vis now.depth.now now.i);
   loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub mcp_eager_init_base {𝓁} : mcp_eager_init_base-given {𝓁, _}
+mcp_eager_init_base = record {
+  loop-i = λ now.
+    (now.i ≤ now.n)
+    × (now.handled ≡ now.i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub bgrx_to_rgb_base {𝓁} : bgrx_to_rgb_base-given {𝓁, _}
+bgrx_to_rgb_base = record {
+  loop-x = λ now.
+    (now.x ≤ now.width)
+    × (3 * now.width ≤ length now.rgb.old)
+    × ((k : ℕ) → (c : ℕ) → k < now.x → c < 3 →
+        get_or now.rgb.old (3 * k + c) 0 ≡ bgrx_rgb_byte now.bgrx.now k c);
+  loop-x-measure = λ now. now.width - now.x;
 }

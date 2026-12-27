@@ -56,6 +56,16 @@ def load_lib(so_path: Path) -> ctypes.CDLL:
         ctypes.c_size_t, u64_p, ctypes.c_size_t,
     ]
     lib.t3os_rattle_pack_scan_depth4_opt.restype = None
+    for fn in (lib.t3os_rattle_mcp_eager_init_base, lib.t3os_rattle_mcp_lazy_init_opt):
+        fn.argtypes = [u8_p, ctypes.c_size_t, ctypes.c_size_t, u64_p, ctypes.c_size_t]
+        fn.restype = None
+    for fn in (lib.t3os_rattle_bgrx_to_rgb_base, lib.t3os_rattle_bgrx_png_sub_opt):
+        fn.argtypes = [u8_p, ctypes.c_size_t, u8_p, ctypes.c_size_t, ctypes.c_size_t]
+        fn.restype = None
+    lib.t3os_rattle_bgrx_png_sub_roundtrip_opt.argtypes = [
+        u8_p, ctypes.c_size_t, u8_p, ctypes.c_size_t, u8_p, ctypes.c_size_t, ctypes.c_size_t,
+    ]
+    lib.t3os_rattle_bgrx_png_sub_roundtrip_opt.restype = None
     return lib
 
 
@@ -199,6 +209,78 @@ def test_pack_scan_depth4_parity(lib: ctypes.CDLL) -> int:
     return checked
 
 
+def test_mcp_lazy_init_parity(lib: ctypes.CDLL) -> int:
+    """Parity over 2,000 MCP request sequences (idle prefixes + active sessions)."""
+    rng = random.Random(20261229)
+    checked = 0
+    cases = [
+        [],
+        [0, 1],
+        [0, 1, 2, 2, 4],
+        [3],
+        [0, 1, 3, 3, 2, 3],
+    ]
+    for _ in range(995):
+        cases.append([rng.choice((0, 1, 2, 4, 5)) for _ in range(rng.randint(0, 40))])
+    for _ in range(1000):
+        cases.append([rng.choice((0, 1, 2, 3, 4)) for _ in range(rng.randint(1, 40))])
+    for seq in cases:
+        n = len(seq)
+        ops_arr, ops_len = c_bytes(bytes(seq))
+        out_base = (ctypes.c_uint64 * 3)()
+        out_opt = (ctypes.c_uint64 * 3)()
+        lib.t3os_rattle_mcp_eager_init_base(ops_arr, ops_len, n, out_base, 3)
+        lib.t3os_rattle_mcp_lazy_init_opt(ops_arr, ops_len, n, out_opt, 3)
+        has_call = 1 if 3 in seq else 0
+        assert (out_base[0], out_base[1], out_base[2]) == (1, 1, n)
+        assert (out_opt[0], out_opt[1], out_opt[2]) == (has_call, has_call, n)
+        checked += 1
+    return checked
+
+
+def test_bgrx_png_sub_parity(lib: ctypes.CDLL) -> int:
+    """Parity over 500 randomized scanlines (0..1440 px) + extreme wrap-around boundaries."""
+    rng = random.Random(20261230)
+    checked = 0
+    widths = [0, 1, 2, 3, 7, 16, 64, 320, 1440]
+    for _ in range(491):
+        widths.append(rng.choice((1, 2, 3, 8, 17, 63, 128, 512, 1440)))
+    for idx, w in enumerate(widths):
+        if idx == 1:
+            raw = bytes([0, 255, 128, 99])
+        elif idx == 2:
+            raw = bytes([0, 255, 1, 0, 255, 0, 254, 255])
+        else:
+            raw = rng.randbytes(4 * w)
+        bgrx_arr, bgrx_len = c_bytes(raw)
+        rgb_base = (ctypes.c_uint8 * max(1, 3 * w))()
+        sub_opt = (ctypes.c_uint8 * max(1, 3 * w))()
+        sub_rt = (ctypes.c_uint8 * max(1, 3 * w))()
+        rgb_rt = (ctypes.c_uint8 * max(1, 3 * w))()
+        lib.t3os_rattle_bgrx_to_rgb_base(bgrx_arr, bgrx_len, rgb_base, 3 * w, w)
+        lib.t3os_rattle_bgrx_png_sub_opt(bgrx_arr, bgrx_len, sub_opt, 3 * w, w)
+        lib.t3os_rattle_bgrx_png_sub_roundtrip_opt(bgrx_arr, bgrx_len, sub_rt, 3 * w, rgb_rt, 3 * w, w)
+        # Independent Python oracle
+        ref_rgb = bytearray(3 * w)
+        ref_sub = bytearray(3 * w)
+        pr = pg = pb = 0
+        for x in range(w):
+            r, g, b = raw[4 * x + 2], raw[4 * x + 1], raw[4 * x]
+            ref_rgb[3 * x] = r
+            ref_rgb[3 * x + 1] = g
+            ref_rgb[3 * x + 2] = b
+            ref_sub[3 * x] = (r - pr) & 0xFF
+            ref_sub[3 * x + 1] = (g - pg) & 0xFF
+            ref_sub[3 * x + 2] = (b - pb) & 0xFF
+            pr, pg, pb = r, g, b
+        assert bytes(rgb_base)[:3 * w] == bytes(ref_rgb)
+        assert bytes(sub_opt)[:3 * w] == bytes(ref_sub)
+        assert bytes(sub_rt)[:3 * w] == bytes(ref_sub)
+        assert bytes(rgb_rt)[:3 * w] == bytes(ref_rgb)
+        checked += 1
+    return checked
+
+
 def main() -> int:
     so_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "build/libt3os_rattle.so"
     lib = load_lib(so_path)
@@ -206,10 +288,12 @@ def main() -> int:
     env_n = test_env_parity(lib)
     pack_n = test_pack_scan_parity(lib)
     d4_n = test_pack_scan_depth4_parity(lib)
+    mcp_n = test_mcp_lazy_init_parity(lib)
+    sub_n = test_bgrx_png_sub_parity(lib)
     dt = (time.perf_counter() - t0) * 1000
     print(
-        f"PASS: env_contains parity={env_n} cases, pack_scan parity={pack_n} forests, "
-        f"pack_scan_depth4 parity={d4_n} nested forests (0 mismatches) in {dt:.1f} ms"
+        f"PASS: env_contains={env_n}, pack_scan={pack_n}, pack_scan_depth4={d4_n}, "
+        f"mcp_lazy_init={mcp_n}, bgrx_png_sub={sub_n} (0 mismatches) in {dt:.1f} ms"
     )
     return 0
 

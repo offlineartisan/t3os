@@ -28,7 +28,11 @@ cp -f bazel-bin/libt3os_rattle.so build/libt3os_rattle.so
 chmod 0755 build/libt3os_rattle.so
 
 echo "==> 4. Auditing exported symbols for unexpected ud2 traps"
-for sym in t3os_rattle_env_contains_base t3os_rattle_env_contains_opt t3os_rattle_pack_scan_base t3os_rattle_pack_scan_opt; do
+for sym in \
+  t3os_rattle_env_contains_base t3os_rattle_env_contains_opt \
+  t3os_rattle_pack_scan_base t3os_rattle_pack_scan_opt t3os_rattle_pack_scan_depth4_opt \
+  t3os_rattle_mcp_eager_init_base t3os_rattle_mcp_lazy_init_opt \
+  t3os_rattle_bgrx_to_rgb_base t3os_rattle_bgrx_png_sub_opt t3os_rattle_bgrx_png_sub_roundtrip_opt; do
   ud2_cnt=$(objdump -d --disassemble="$sym" build/libt3os_rattle.so | grep -c '\bud2\b' || true)
   echo "  $sym: ud2=$ud2_cnt"
   if [[ "$ud2_cnt" != "0" ]]; then

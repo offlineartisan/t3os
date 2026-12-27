@@ -50,6 +50,34 @@ void t3os_rattle_pack_scan_depth4_opt(const uint8_t *depth_ptr, size_t depth_len
                                       size_t n,
                                       uint64_t *out_ptr, size_t out_len);
 
+/*
+ * Desktop MCP lazy runtime initialization state machine.
+ * ops: 0=initialize, 1=tools/list, 2=ping, 3=tools/call, >=4=unknown.
+ * Preconditions: ops_len >= n, out_len >= 3 (out = [loaded, inits, handled]).
+ */
+void t3os_rattle_mcp_eager_init_base(const uint8_t *ops_ptr, size_t ops_len,
+                                     size_t n, uint64_t *out_ptr, size_t out_len);
+
+void t3os_rattle_mcp_lazy_init_opt(const uint8_t *ops_ptr, size_t ops_len,
+                                   size_t n, uint64_t *out_ptr, size_t out_len);
+
+/*
+ * BGRX32 -> RGB24 unpack and PNG Sub (RFC 2083 §6.2) scanline filter + lossless round-trip.
+ * Preconditions: bgrx_len >= 4 * width; rgb_len >= 3 * width; sub_len >= 3 * width.
+ */
+void t3os_rattle_bgrx_to_rgb_base(const uint8_t *bgrx_ptr, size_t bgrx_len,
+                                  uint8_t *rgb_ptr, size_t rgb_len,
+                                  size_t width);
+
+void t3os_rattle_bgrx_png_sub_opt(const uint8_t *bgrx_ptr, size_t bgrx_len,
+                                  uint8_t *sub_ptr, size_t sub_len,
+                                  size_t width);
+
+void t3os_rattle_bgrx_png_sub_roundtrip_opt(const uint8_t *bgrx_ptr, size_t bgrx_len,
+                                            uint8_t *sub_ptr, size_t sub_len,
+                                            uint8_t *rgb_ptr, size_t rgb_len,
+                                            size_t width);
+
 #ifdef __cplusplus
 }
 #endif
