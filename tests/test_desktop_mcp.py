@@ -427,8 +427,13 @@ class DesktopMcpTests(unittest.TestCase):
                 cap.capture()
         execvp.assert_called_once_with("import", cap.IMPORT_CMD)
 
-    @unittest.skipUnless(sys.platform == "linux" and shutil.which("Xvfb") and shutil.which("import"),
-                         "needs Linux with Xvfb and ImageMagick import")
+    @unittest.skipUnless(
+        sys.platform == "linux"
+        and shutil.which("Xvfb")
+        and shutil.which("import")
+        and (shutil.which("magick") or shutil.which("compare")),
+        "needs Linux with Xvfb and ImageMagick import/compare",
+    )
     def test_capture_screen_matches_import_pixels_on_xvfb(self):
         import ctypes
 
@@ -473,20 +478,22 @@ class DesktopMcpTests(unittest.TestCase):
         finally:
             x11.XCloseDisplay(dpy)
         env = {**os.environ, "DISPLAY": disp}
-        direct = subprocess.check_output([sys.executable, "-IS", str(CAPTURE)], env=env, timeout=10)
+        # Clear PATH so any fallback to `os.execvp("import", ...)` fails loudly here.
+        direct_env = {**env, "PATH": ""}
+        direct = subprocess.check_output([sys.executable, "-IS", str(CAPTURE)], env=direct_env, timeout=10)
         self.assertTrue(direct.startswith(b"\x89PNG\r\n\x1a\n"))
         self.assertEqual(struct.unpack(">II", direct[16:24]), (320, 200))
         ref = subprocess.check_output(["import", "-window", "root", "-define", "png:compression-level=1", "png:-"],
                                       env=env, timeout=10)
-        if shutil.which("magick"):
-            with tempfile.TemporaryDirectory() as tmp:
-                p1, p2 = Path(tmp, "direct.png"), Path(tmp, "ref.png")
-                p1.write_bytes(direct)
-                p2.write_bytes(ref)
-                cmp = subprocess.run(["magick", "compare", "-metric", "AE", str(p1), str(p2), "null:"],
-                                     capture_output=True, text=True, timeout=10)
-                self.assertEqual(cmp.returncode, 0, cmp.stderr)
-                self.assertEqual(cmp.stderr.strip().split()[0], "0")
+        cmp_cmd = ["magick", "compare"] if shutil.which("magick") else ["compare"]
+        with tempfile.TemporaryDirectory() as tmp:
+            p1, p2 = Path(tmp, "direct.png"), Path(tmp, "ref.png")
+            p1.write_bytes(direct)
+            p2.write_bytes(ref)
+            cmp = subprocess.run([*cmp_cmd, "-metric", "AE", str(p1), str(p2), "null:"],
+                                 capture_output=True, text=True, timeout=10)
+            self.assertEqual(cmp.returncode, 0, cmp.stderr)
+            self.assertEqual(cmp.stderr.strip().split()[0], "0")
 
 
 if __name__ == "__main__":
