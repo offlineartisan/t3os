@@ -44,6 +44,49 @@ class DesktopMcpTests(unittest.TestCase):
         self.assertEqual(click["properties"]["count"], {"type": "integer"})
         self.assertEqual(tools["wait"]["inputSchema"]["properties"]["seconds"], {"type": "number"})
 
+    def test_idle_server_defers_tool_only_imports(self):
+        probe = (
+            "import io, json, sys\n"
+            "ns = {'__name__': 'desktop_mcp', '__file__': sys.argv[1]}\n"
+            "exec(compile(open(sys.argv[1]).read(), sys.argv[1], 'exec'), ns)\n"
+            "msgs = [\n"
+            "  {'jsonrpc': '2.0', 'id': 0, 'method': 'initialize', 'params': {'protocolVersion': '2025-06-18'}},\n"
+            "  {'jsonrpc': '2.0', 'method': 'notifications/initialized'},\n"
+            "  {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'},\n"
+            "  {'jsonrpc': '2.0', 'id': 2, 'method': 'ping'},\n"
+            "]\n"
+            "sys.stdin = io.StringIO(''.join(json.dumps(m) + '\\n' for m in msgs))\n"
+            "out = io.StringIO()\n"
+            "orig_out, sys.stdout = sys.stdout, out\n"
+            "ns['serve']()\n"
+            "sys.stdout = orig_out\n"
+            "loaded = sorted(m for m in ('base64', 'socket', 'subprocess', 'threading') if m in sys.modules)\n"
+            "print(json.dumps({'loaded': loaded, 'replies': [json.loads(l) for l in out.getvalue().splitlines()]}))\n"
+        )
+        out = subprocess.check_output([sys.executable, "-c", probe, str(SERVER)], text=True, timeout=10)
+        result = json.loads(out)
+        self.assertEqual(result["loaded"], [])
+        self.assertEqual([r["id"] for r in result["replies"]], [0, 1, 2])
+        self.assertEqual(len(result["replies"][1]["result"]["tools"]), 12)
+        # First tools/call initializes locks and runs in worker threads.
+        with subprocess.Popen([sys.executable, str(SERVER)], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as proc:
+            for rid in (1, 2):
+                msg = {"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+                       "params": {"name": "wait", "arguments": {"seconds": 0}}}
+                proc.stdin.write(json.dumps(msg) + "\n")
+            proc.stdin.flush()
+            replies = {r["id"]: r for r in (json.loads(proc.stdout.readline()), json.loads(proc.stdout.readline()))}
+            proc.stdin.close()
+            proc.wait(timeout=10)
+        self.assertEqual(replies[1]["result"]["content"], [{"type": "text", "text": "ok"}])
+        self.assertEqual(replies[2]["result"]["content"], [{"type": "text", "text": "ok"}])
+        server = load_server()
+        self.assertEqual(
+            server.content(server.Image(b"png")),
+            [{"type": "image", "data": "cG5n", "mimeType": "image/png"}],
+        )
+
     def test_tool_errors_are_results_and_unknown_methods_are_errors(self):
         replies = talk({"id": 1, "method": "tools/call", "params": {"name": "nope", "arguments": {}}},
                        {"id": 2, "method": "resources/list"})
