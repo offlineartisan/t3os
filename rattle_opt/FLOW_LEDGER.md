@@ -152,3 +152,14 @@ All benchmarks pinned to CPU 0 (`taskset -c 0`), 20 interleaved rounds alternati
   - Full-screen photo (`plasma:fractal`): wall `120.07` (IQR `6.67`) → **`70.90 ms`** (IQR `7.35`, **1.69×**); CPU `147.52` → **`68.88 ms`** (**2.14× less CPU**); 8 concurrent `262.2` → **`103.3 ms`** (**2.54×**); PNG `2,521.8 → 2,591.1 KiB` (+2.7%); pixel diff `AE = 0`.
 - **Tests:** 239/239 Python 3.14 `OK`, ShellCheck 0.12.0 on `stick/desktop.sh` `0` warnings, `private-check: ok`.
 - **Combined 3-PR series validation (`d40d76f` + `#183` + PR 6 + PR 7):** 0 conflicts (octopus merge), 242/242 Python 3.14 `OK`, 62 tests (`22` skipped) Python 3.9 `OK`, `private-check: ok`.
+
+### Upstream PRs & Inline Walkthrough Videos (Wave 3)
+- **PR #208 (`fix/desktop-mcp-lazy-imports`, `c14501e`):** `https://github.com/pingdotgg/t3os/pull/208`
+  - CI: `CodeRabbit` (Minimal merge risk, 0 actionable comments), `PR Limits`, `PR Size` all ✓.
+  - Film (`140.00 s`, 1920x1080 H.264 + 3x AAC + `mov_text`, `-gh.mp4` `8.64 MiB`): `/home/offlineartisan/Videos/rattlecage/pr-t3os-208-idle-memory/pr-t3os-208-idle-memory.mp4`
+  - Inline GitHub video comment: `https://github.com/pingdotgg/t3os/pull/208#issuecomment-8109210855` (`https://github.com/user-attachments/assets/6d53a577-9d3c-43ca-b566-cc7190a76c38`)
+- **PR #209 (`fix/desktop-mcp-direct-screenshot`, `007f1d5`):** `https://github.com/pingdotgg/t3os/pull/209`
+  - CI: `CodeRabbit` (1 minor test suggestion), `PR Limits`, `PR Size` all ✓.
+  - Film (`160.00 s`, 1920x1080 H.264 + 3x AAC + `mov_text`, `-gh.mp4` `8.63 MiB`): `/home/offlineartisan/Videos/rattlecage/pr-t3os-209-direct-screenshot/pr-t3os-209-direct-screenshot.mp4`
+  - Inline GitHub video comment: `https://github.com/pingdotgg/t3os/pull/209#issuecomment-8109225361` (`https://github.com/user-attachments/assets/fb42b748-d4eb-42b4-983f-d16843077a6b`)
+- Fork staging drafts `offlineartisan/t3os#4` and `#5` closed after byte-for-byte upstream diff verification.
