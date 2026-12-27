@@ -319,8 +319,9 @@ def screenshot():
     pixel coordinates of this image. The bar at the bottom names the open
     windows. The one with a pink line gets the keys that you type."""
     s = None if SHARED_DISPLAY else current()
-    # The default level (7) takes more CPU time than the rest of the screenshot. Level 1 gives the same pixels.
-    image = Image(run("import", "-window", "root", "-define", "png:compression-level=1", "png:-"))
+    # Read X11 directly with libpng in its own process (Xlib exits if the screen dies),
+    # falling back to ImageMagick's import on unusual visuals.
+    image = Image(run(sys.executable, "-IS", os.path.join(os.path.dirname(__file__), "capture_screen.py")))
     if s is None:
         return image
     d = s["display"]

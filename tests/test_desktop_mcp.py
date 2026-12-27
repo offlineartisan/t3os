@@ -4,15 +4,19 @@ Run: python3 -m unittest discover tests"""
 import importlib.util
 import json
 import os
+import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 SERVER = Path(__file__).resolve().parent.parent / "stick/root/usr/local/lib/t3os/desktop_mcp.py"
+CAPTURE = SERVER.with_name("capture_screen.py")
 
 
 def load_server():
@@ -286,6 +290,94 @@ class DesktopMcpTests(unittest.TestCase):
             with mock.patch("os.getuid", return_value=os.getuid() + 1), \
                     self.assertRaisesRegex(RuntimeError, "does not belong"):
                 server.daemon({"op": "list"})
+
+    def test_screenshot_runs_capture_screen_helper(self):
+        server = load_server()
+        server.SHARED_DISPLAY = ":99"
+        with mock.patch.object(server, "run", return_value=b"png") as run:
+            img = server.screenshot()
+        self.assertEqual(img.data, b"png")
+        run.assert_called_once_with(sys.executable, "-IS", str(CAPTURE))
+
+    def test_capture_screen_checks_bgrx32_and_falls_back_when_libs_missing(self):
+        spec = importlib.util.spec_from_file_location("capture_screen", CAPTURE)
+        cap = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cap)
+        good = cap.XImage(width=10, height=10, byte_order=0, bytes_per_line=40, bits_per_pixel=32,
+                          red_mask=0xFF0000, green_mask=0x00FF00, blue_mask=0x0000FF)
+        self.assertTrue(cap.is_bgrx32(good, 10))
+        for field, bad_val in (("bits_per_pixel", 16), ("byte_order", 1), ("red_mask", 0x0000FF),
+                               ("green_mask", 0xFF0000), ("blue_mask", 0x00FF00), ("bytes_per_line", 36)):
+            im = cap.XImage(width=10, height=10, byte_order=0, bytes_per_line=40, bits_per_pixel=32,
+                            red_mask=0xFF0000, green_mask=0x00FF00, blue_mask=0x0000FF)
+            setattr(im, field, bad_val)
+            self.assertFalse(cap.is_bgrx32(im, 10), field)
+        with mock.patch.object(cap.ctypes, "CDLL", side_effect=OSError("missing libpng")), \
+                mock.patch.object(cap.os, "execvp", side_effect=RuntimeError("fallback")) as execvp:
+            with self.assertRaisesRegex(RuntimeError, "fallback"):
+                cap.capture()
+        execvp.assert_called_once_with("import", cap.IMPORT_CMD)
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("Xvfb") and shutil.which("import"),
+                         "needs Linux with Xvfb and ImageMagick import")
+    def test_capture_screen_matches_import_pixels_on_xvfb(self):
+        import ctypes
+
+        # Pick an unused high display number to avoid colliding with real screens.
+        for n in range(180, 199):
+            if not os.path.exists(f"/tmp/.X11-unix/X{n}"):
+                disp = f":{n}"
+                break
+        else:
+            self.skipTest("no free Xvfb display number")
+        xvfb = subprocess.Popen(["Xvfb", disp, "-noreset", "-screen", "0", "320x200x24"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: (xvfb.terminate(), xvfb.wait()))
+        sock = f"/tmp/.X11-unix/X{disp[1:]}"
+        for _ in range(50):
+            if os.path.exists(sock):
+                break
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(sock))
+        # Paint distinct R/G/B pixel values onto the root window so channel/stride bugs fail parity.
+        x11 = ctypes.CDLL("libX11.so.6")
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XDefaultRootWindow.restype = ctypes.c_ulong
+        x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+        x11.XDefaultGC.restype = ctypes.c_void_p
+        x11.XDefaultGC.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XSetForeground.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
+        x11.XFillRectangle.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p,
+                                       ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        dpy = x11.XOpenDisplay(disp.encode())
+        self.assertTrue(dpy)
+        try:
+            root = x11.XDefaultRootWindow(dpy)
+            gc = x11.XDefaultGC(dpy, 0)
+            for idx, color in enumerate((0xE02040, 0x10C830, 0x2040F0, 0xFF8001)):
+                x11.XSetForeground(dpy, gc, color)
+                x11.XFillRectangle(dpy, root, gc, idx * 80, 0, 80, 200)
+            x11.XSync(dpy, 0)
+        finally:
+            x11.XCloseDisplay(dpy)
+        env = {**os.environ, "DISPLAY": disp}
+        direct = subprocess.check_output([sys.executable, "-IS", str(CAPTURE)], env=env, timeout=10)
+        self.assertTrue(direct.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertEqual(struct.unpack(">II", direct[16:24]), (320, 200))
+        ref = subprocess.check_output(["import", "-window", "root", "-define", "png:compression-level=1", "png:-"],
+                                      env=env, timeout=10)
+        if shutil.which("magick"):
+            with tempfile.TemporaryDirectory() as tmp:
+                p1, p2 = Path(tmp, "direct.png"), Path(tmp, "ref.png")
+                p1.write_bytes(direct)
+                p2.write_bytes(ref)
+                cmp = subprocess.run(["magick", "compare", "-metric", "AE", str(p1), str(p2), "null:"],
+                                     capture_output=True, text=True, timeout=10)
+                self.assertEqual(cmp.returncode, 0, cmp.stderr)
+                self.assertEqual(cmp.stderr.strip().split()[0], "0")
 
 
 if __name__ == "__main__":
