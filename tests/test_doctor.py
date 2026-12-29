@@ -592,6 +592,127 @@ class GitTmpPacksTests(unittest.TestCase):
                 status, detail = doctor.limits_git_tmp_packs(self._box(home))
         self.assertEqual((status, detail), (doctor.OK, "1 leftover packs"))
 
+    def test_depth_4_directories_are_not_scanned_with_scandir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            leaf_repo = home / "code/a/b/c/d4-repo"
+            leaf_plain = home / "code/a/b/c/d4-plain"
+            self._add_pack(leaf_repo, "tmp_pack_d4", 100)
+            leaf_plain.mkdir(parents=True)
+            (leaf_plain / "file.txt").write_text("x")
+            scanned = []
+            real_scandir = os.scandir
+
+            def spy(path="."):
+                scanned.append(str(path))
+                return real_scandir(path)
+
+            with mock.patch.object(doctor.os, "scandir", side_effect=spy):
+                status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual((status, detail), (doctor.OK, "1 leftover packs"))
+        self.assertNotIn(str(leaf_repo), scanned)
+        self.assertNotIn(str(leaf_plain), scanned)
+
+    def test_nested_repo_is_found_in_deferred_pass_and_symlinked_dirs_are_not_followed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            outer = home / "code/outer"
+            self._add_pack(outer, "tmp_pack_outer", 100)
+            nested = outer / "vendor/sub/nested"  # depth 4 inside outer's working tree
+            self._add_pack(nested, "tmp_pack_nested", 200)
+            target = home / "outside-repo"
+            self._add_pack(target, "tmp_pack_outside", 2 * 10**9)
+            (outer / "link-dir").symlink_to(target)
+            status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual((status, detail), (doctor.OK, "2 leftover packs"))
+
+    def test_depth_3_repo_working_tree_is_deferred_and_does_not_starve_sibling_repos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            huge = home / "code/org/team/aaa-huge"
+            self._add_pack(huge, "tmp_pack_small", 100)
+            for i in range(250):
+                (huge / f"sub_{i:03d}").mkdir()
+            self._add_pack(home / "code/org/team/zzz-broken", "tmp_pack_big", 2 * 10**9)
+
+            real_walk = os.walk
+
+            def sorted_walk(*args, **kwargs):
+                for dirpath, dirs, files in real_walk(*args, **kwargs):
+                    dirs.sort()
+                    yield dirpath, dirs, files
+
+            ticks = iter([i * 0.05 for i in range(10_000)])
+            tick = lambda: next(ticks)
+            with mock.patch.object(doctor.os, "walk", side_effect=sorted_walk), \
+                    mock.patch.object(doctor.time, "monotonic", side_effect=tick):
+                status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual(status, doctor.WARN)
+        self.assertIn("2 leftover git tmp_pack files", detail)
+
+    def test_depth_3_repo_deferred_pass_finds_depth_4_nested_repo_without_double_counting_or_scandir(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            repo3 = home / "code/org/team/repo3"
+            self._add_pack(repo3, "tmp_pack_d3", 100)
+            nested4 = repo3 / "nested-d4"
+            self._add_pack(nested4, "tmp_pack_d4", 200)
+            plain4 = repo3 / "plain-d4"
+            plain4.mkdir()
+            (plain4 / "file.txt").write_text("x")
+            outside = home / "outside-repo"
+            self._add_pack(outside, "tmp_pack_outside", 2 * 10**9)
+            (repo3 / "link-d4").symlink_to(outside)
+
+            scanned = []
+            real_scandir = os.scandir
+
+            def spy(path="."):
+                scanned.append(str(path))
+                return real_scandir(path)
+
+            with mock.patch.object(doctor.os, "scandir", side_effect=spy):
+                status, detail = doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual((status, detail), (doctor.OK, "2 leftover packs"))
+        self.assertNotIn(str(nested4), scanned)
+        self.assertNotIn(str(plain4), scanned)
+        self.assertNotIn(str(outside), scanned)
+
+    def test_pack_stat_permission_error_is_propagated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            repo = home / "code/locked-repo"
+            self._add_pack(repo, "tmp_pack_locked", 100)
+            pack_file = repo / ".git/objects/pack/tmp_pack_locked"
+            real_stat = Path.stat
+            denied = []
+
+            def fake_stat(path, *args, **kwargs):
+                if path == pack_file:
+                    denied.append(path)
+                    raise PermissionError("Permission denied")
+                return real_stat(path, *args, **kwargs)
+
+            with mock.patch.object(Path, "stat", fake_stat):
+                with self.assertRaises(PermissionError):
+                    doctor.limits_git_tmp_packs(self._box(home))
+        self.assertEqual(denied, [pack_file])
+
+    def test_unsearchable_pack_dir_raises_permission_error(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root bypasses mode 0400 directory permissions")
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            repo = home / "code/locked-repo"
+            pack_dir = repo / ".git/objects/pack"
+            self._add_pack(repo, "tmp_pack_locked", 100)
+            pack_dir.chmod(0o400)
+            try:
+                with self.assertRaises(PermissionError):
+                    doctor.limits_git_tmp_packs(self._box(home))
+            finally:
+                pack_dir.chmod(0o700)
+
     def test_nested_repo_inside_a_repo_is_still_found_when_time_allows(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
