@@ -1272,21 +1272,8 @@ def limits_git_tmp_packs(box: Box) -> Result:
                 break
             for dirpath, dirs, _ in os.walk(start):
                 has_git = ".git" in dirs
-                depth = start_depth + dirpath.count(os.sep) - str(start).count(os.sep)
-                kids = [d for d in dirs if d != "node_modules" and not d.startswith(".")] if depth < 4 else []
-                repos = [dirpath] if has_git and defer_repo is not None else []
-                if depth == 3 and has_git and defer_repo and kids:
-                    deferred.append((Path(dirpath), 3, None))  # None: its own packs are counted
-                    kids = []
-                elif depth == 3:  # look for .git from here: reading all folders of the last level takes most of the time
-                    repos += [os.path.join(dirpath, d) for d in kids]
-                    kids = []
-                for repo in repos:
-                    if repo != dirpath and time.monotonic() > deadline:
-                        break
-                    if repo != dirpath and (not os.path.isdir(os.path.join(repo, ".git")) or os.path.islink(repo)):
-                        continue
-                    for pack in Path(repo, ".git/objects/pack").glob("tmp_pack_*"):
+                if has_git:
+                    for pack in Path(dirpath, ".git/objects/pack").glob("tmp_pack_*"):
                         try:
                             info = pack.stat()
                         except FileNotFoundError:
@@ -1295,10 +1282,14 @@ def limits_git_tmp_packs(box: Box) -> Result:
                         if key not in seen:
                             seen.add(key)
                             count, size = count + 1, size + info.st_size
+                depth = start_depth + len(Path(dirpath).relative_to(start).parts)
+                kids = [d for d in dirs if d != "node_modules" and not d.startswith(".")] if depth < 4 else []
                 if defer_repo and has_git and depth > 0:
                     # os.walk follows a link that it starts from, and would count that folder twice.
                     deferred.extend((Path(dirpath, d), depth + 1, False) for d in kids if not os.path.islink(Path(dirpath, d)))
                     dirs[:] = []
+                elif depth == 3:  # to read every folder of the last level takes most of the time
+                    dirs[:] = [d for d in kids if os.path.isdir(os.path.join(dirpath, d, ".git"))]
                 else:
                     dirs[:] = kids
                 if time.monotonic() > deadline:
